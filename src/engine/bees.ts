@@ -672,6 +672,23 @@ export class RoseBeesSimulation {
     return bestBee;
   }
 
+  /**
+   * Startles the active bee regardless of screen coordinates (used for phone-shake gestures).
+   * Counts toward the exact same 3-touch farewell trigger as tapping directly on the bee!
+   */
+  tryStartleAny(elapsedSec: number): Bee | null {
+    for (let i = 0; i < this.bees.length; i++) {
+      const bee = this.bees[i];
+      if (!bee.visible || bee.state === 'waiting' || bee.state === 'departing' || bee.state === 'gone') {
+        continue;
+      }
+      if (elapsedSec - bee.lastStartleTime < 0.28) return null;
+      this.startleBee(bee, elapsedSec);
+      return bee;
+    }
+    return null;
+  }
+
   startleBee(bee: Bee, elapsedSec: number): void {
     bee.lastStartleTime = elapsedSec;
     bee.touchCount += 1;

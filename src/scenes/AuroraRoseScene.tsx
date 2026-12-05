@@ -99,6 +99,23 @@ export function AuroraRoseScene({
     const engine = new AuroraRoseEngine(2026);
     engineRef.current = engine;
     elapsedRef.current = 0;
+
+    // Phone-shake gesture counts as tapping whichever insect (honeybee or Morpho butterfly) is active!
+    const unsubscribeShake = gyro?.onShake(() => {
+      const shaken = engine.tryShakeCritter(elapsedRef.current);
+      if (!shaken) return;
+      if (shaken.kind === 'butterfly') {
+        audio.playButterflyFlutter();
+        haptics.butterflyFlutter();
+      } else {
+        audio.playBeeFlutter();
+        if (shaken.departed) {
+          haptics.sceneTransition();
+        } else {
+          haptics.beeFlutter();
+        }
+      }
+    });
     let width = Math.max(240, container.clientWidth || window.innerWidth);
     let height = Math.max(240, container.clientHeight || window.innerHeight);
 
@@ -321,6 +338,7 @@ export function AuroraRoseScene({
 
     return () => {
       cancelled = true;
+      unsubscribeShake?.();
       window.cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       renderer.dispose();

@@ -152,4 +152,42 @@ describe('AuroraRose 3D engine', () => {
     }
     expect(changedSkyCells).toBeGreaterThan(450);
   });
+
+  it('treats phone shakes as tapping whichever insect is active (3 shakes dismiss bee -> summons Morpho butterfly)', () => {
+    const engine = new AuroraRoseEngine(2026);
+
+    // Advance until honeybee has arrived
+    let t = 0;
+    while (t < 8.5) {
+      t += 0.05;
+      engine.stepBees(0.05, t);
+    }
+
+    // Shakes 1 & 2 startle the honeybee
+    const shake1 = engine.tryShakeCritter(t);
+    expect(shake1).toEqual({ kind: 'bee', departed: false });
+
+    t += 0.5;
+    engine.stepBees(0.05, t);
+    const shake2 = engine.tryShakeCritter(t);
+    expect(shake2).toEqual({ kind: 'bee', departed: false });
+
+    // Shake 3 triggers the bee's farewell spiral into the aurora
+    t += 0.5;
+    engine.stepBees(0.05, t);
+    const shake3 = engine.tryShakeCritter(t);
+    expect(shake3).toEqual({ kind: 'bee', departed: true });
+
+    // Advance ~2s so the Morpho Sapphire butterfly arrives
+    for (let i = 0; i < 45; i++) {
+      t += 0.05;
+      engine.stepBees(0.05, t);
+    }
+    expect(engine.butterfly.butterfly.visible).toBe(true);
+
+    // Shaking again now startles the Morpho Sapphire butterfly!
+    const shake4 = engine.tryShakeCritter(t);
+    expect(shake4).toEqual({ kind: 'butterfly' });
+    expect(engine.butterfly.butterfly.state).toBe('startled');
+  });
 });

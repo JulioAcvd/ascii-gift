@@ -455,6 +455,18 @@ export class RoseButterflySimulation {
     return bf;
   }
 
+  /**
+   * Startles the Morpho butterfly regardless of screen coordinates (used for phone-shake gestures).
+   */
+  tryStartleAny(elapsedSec: number): Butterfly | null {
+    const bf = this.butterfly;
+    if (!bf.visible || bf.state === 'waiting') return null;
+    if (elapsedSec - bf.lastStartleTime < 0.34) return null;
+
+    this.startleButterfly(elapsedSec);
+    return bf;
+  }
+
   startleButterfly(elapsedSec: number): void {
     const bf = this.butterfly;
     bf.lastStartleTime = elapsedSec;

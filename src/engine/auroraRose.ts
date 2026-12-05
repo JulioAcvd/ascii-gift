@@ -793,6 +793,22 @@ export class AuroraRoseEngine {
   }
 
   /**
+   * Phone-shake interaction: triggers the exact same reaction as tapping whichever insect
+   * (Morpho Sapphire butterfly or HD honeybee) is currently visiting the rose.
+   */
+  tryShakeCritter(elapsedSec: number): CritterTouchResult | null {
+    const bf = this.butterfly.tryStartleAny(elapsedSec);
+    if (bf) {
+      return { kind: 'butterfly' };
+    }
+    const bee = this.bees.tryStartleAny(elapsedSec);
+    if (bee) {
+      return { kind: 'bee', departed: bee.state === 'departing' };
+    }
+    return null;
+  }
+
+  /**
    * Rasterizes the living ASCII Aurora Borealis sky and 3D sculptural Rose into `grid`.
    * When `overlayGrid` (e.g. 4.2px micro-ASCII) is provided, the HD 3D honeybee and
    * Morpho Sapphire butterfly are rendered at high micro-ASCII density into `overlayGrid`

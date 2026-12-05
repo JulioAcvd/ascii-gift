@@ -6,9 +6,15 @@
  * Y (up/down pitch), driving reactive 3D lighting and subtle parallax on phones.
  */
 
-interface DeviceOrientationEventWithPermission {
+interface DeviceSensorEventWithPermission {
   requestPermission?: () => Promise<'granted' | 'denied'>;
 }
+
+const SHAKE_PEAK_THRESHOLD = 11.5; // m/s^2 linear accel (deliberate shake vs ~1-3.5 m/s^2 gentle tilt)
+const SHAKE_STRONG_FLICK_THRESHOLD = 18.5; // m/s^2 single crisp wrist snap
+const SHAKE_MIN_PEAK_GAP_MS = 45;
+const SHAKE_WINDOW_MS = 420;
+const SHAKE_COOLDOWN_MS = 750;
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -17,7 +23,9 @@ function clamp(v: number, min: number, max: number): number {
 export class GyroscopeEngine {
   private active = false;
   private listening = false;
+  private motionListening = false;
   private permissionRequested = false;
+  private motionPermissionRequested = false;
 
   private baselineGamma: number | null = null;
   private baselineBeta: number | null = null;
@@ -26,6 +34,18 @@ export class GyroscopeEngine {
   private rawY = 0;
   private smoothX = 0;
   private smoothY = 0;
+
+  // High-pass gravity estimator (fallback when acceleration without gravity isn't provided)
+  private gravInitialized = false;
+  private gravX = 0;
+  private gravY = 0;
+  private gravZ = 0;
+
+  // Shake detection state
+  private lastPeakMs = -10_000;
+  private peakCount = 0;
+  private lastShakeMs = -10_000;
+  private readonly shakeListeners = new Set<() => void>();
 
   private readonly onOrientation = (e: DeviceOrientationEvent): void => {
     if (e.gamma === null || e.beta === null) return;
@@ -55,44 +75,167 @@ export class GyroscopeEngine {
     this.active = true;
   };
 
+  private readonly onMotion = (e: DeviceMotionEvent): void => {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const acc = e.acceleration;
+    if (acc && acc.x !== null && acc.y !== null && acc.z !== null) {
+      this.processMotionSample(acc.x, acc.y, acc.z, nowMs, false);
+      return;
+    }
+    const accG = e.accelerationIncludingGravity;
+    if (accG && accG.x !== null && accG.y !== null && accG.z !== null) {
+      this.processMotionSample(accG.x, accG.y, accG.z, nowMs, true);
+    }
+  };
+
+  /**
+   * Subscribes to deliberate phone-shake events (returns an unsubscribe cleanup function).
+   */
+  onShake(listener: () => void): () => void {
+    this.shakeListeners.add(listener);
+    return () => {
+      this.shakeListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Evaluates one accelerometer sample (m/s^2) and fires shake listeners when a deliberate
+   * phone shake or crisp wrist flick is detected (ignoring gentle parallax tilts).
+   */
+  processMotionSample(
+    ax: number,
+    ay: number,
+    az: number,
+    nowMs: number,
+    includesGravity = false
+  ): boolean {
+    let lx = ax;
+    let ly = ay;
+    let lz = az;
+
+    if (includesGravity) {
+      if (!this.gravInitialized) {
+        this.gravInitialized = true;
+        this.gravX = ax;
+        this.gravY = ay;
+        this.gravZ = az;
+        return false;
+      }
+      // First-order low-pass filter isolates gravity; residual is linear shake acceleration
+      this.gravX = this.gravX * 0.8 + ax * 0.2;
+      this.gravY = this.gravY * 0.8 + ay * 0.2;
+      this.gravZ = this.gravZ * 0.8 + az * 0.2;
+      lx = ax - this.gravX;
+      ly = ay - this.gravY;
+      lz = az - this.gravZ;
+    }
+
+    if (nowMs - this.lastShakeMs < SHAKE_COOLDOWN_MS) {
+      return false;
+    }
+
+    const mag = Math.hypot(lx, ly, lz);
+    if (mag < SHAKE_PEAK_THRESHOLD) {
+      if (nowMs - this.lastPeakMs > SHAKE_WINDOW_MS) {
+        this.peakCount = 0;
+      }
+      return false;
+    }
+
+    let triggered = false;
+    if (mag >= SHAKE_STRONG_FLICK_THRESHOLD) {
+      triggered = true;
+    } else if (nowMs - this.lastPeakMs >= SHAKE_MIN_PEAK_GAP_MS) {
+      if (nowMs - this.lastPeakMs <= SHAKE_WINDOW_MS) {
+        this.peakCount += 1;
+      } else {
+        this.peakCount = 1;
+      }
+      this.lastPeakMs = nowMs;
+      if (this.peakCount >= 2) {
+        triggered = true;
+      }
+    }
+
+    if (triggered) {
+      this.lastShakeMs = nowMs;
+      this.lastPeakMs = nowMs;
+      this.peakCount = 0;
+      for (const listener of this.shakeListeners) {
+        listener();
+      }
+      return true;
+    }
+    return false;
+  }
+
   /**
    * Automatically attaches on browsers that don't require an explicit iOS permission prompt (e.g. Android Chrome).
    */
   autoAttachIfSupported(): void {
-    if (typeof window === 'undefined' || this.listening) return;
-    if (typeof DeviceOrientationEvent === 'undefined') return;
-    const ctor = DeviceOrientationEvent as unknown as DeviceOrientationEventWithPermission;
-    if (typeof ctor.requestPermission !== 'function') {
-      this.attach();
+    if (typeof window === 'undefined') return;
+    if (!this.listening && typeof DeviceOrientationEvent !== 'undefined') {
+      const ctor = DeviceOrientationEvent as unknown as DeviceSensorEventWithPermission;
+      if (typeof ctor.requestPermission !== 'function') {
+        this.attach();
+      }
+    }
+    if (!this.motionListening && typeof DeviceMotionEvent !== 'undefined') {
+      const motionCtor = DeviceMotionEvent as unknown as DeviceSensorEventWithPermission;
+      if (typeof motionCtor.requestPermission !== 'function') {
+        this.attachMotion();
+      }
     }
   }
 
   /**
    * Call inside any user tap/pointer event (e.g. first bubble pop or rose touch).
-   * Requests iOS 13+ sensor permission cleanly when required; starts immediately on Android.
+   * Requests iOS 13+ orientation & motion permissions cleanly when required; starts immediately on Android.
    */
   enableFromUserGesture(): void {
-    if (typeof window === 'undefined' || this.listening) return;
-    if (typeof DeviceOrientationEvent === 'undefined') return;
+    if (typeof window === 'undefined') return;
 
-    const ctor = DeviceOrientationEvent as unknown as DeviceOrientationEventWithPermission;
-    if (typeof ctor.requestPermission === 'function') {
-      if (this.permissionRequested) return;
-      this.permissionRequested = true;
-      void ctor
-        .requestPermission()
-        .then((state) => {
-          if (state === 'granted') {
-            this.attach();
-          }
-        })
-        .catch(() => {
-          // Ignore if denied or unavailable in non-HTTPS context
-        });
-      return;
+    if (!this.listening && typeof DeviceOrientationEvent !== 'undefined') {
+      const ctor = DeviceOrientationEvent as unknown as DeviceSensorEventWithPermission;
+      if (typeof ctor.requestPermission === 'function') {
+        if (!this.permissionRequested) {
+          this.permissionRequested = true;
+          void ctor
+            .requestPermission()
+            .then((state) => {
+              if (state === 'granted') {
+                this.attach();
+              }
+            })
+            .catch(() => {
+              // Ignore if denied or unavailable in non-HTTPS context
+            });
+        }
+      } else {
+        this.attach();
+      }
     }
 
-    this.attach();
+    if (!this.motionListening && typeof DeviceMotionEvent !== 'undefined') {
+      const motionCtor = DeviceMotionEvent as unknown as DeviceSensorEventWithPermission;
+      if (typeof motionCtor.requestPermission === 'function') {
+        if (!this.motionPermissionRequested) {
+          this.motionPermissionRequested = true;
+          void motionCtor
+            .requestPermission()
+            .then((state) => {
+              if (state === 'granted') {
+                this.attachMotion();
+              }
+            })
+            .catch(() => {
+              // Ignore if denied or unavailable in non-HTTPS context
+            });
+        }
+      } else {
+        this.attachMotion();
+      }
+    }
   }
 
   /**
@@ -114,16 +257,29 @@ export class GyroscopeEngine {
   }
 
   dispose(): void {
-    if (this.listening && typeof window !== 'undefined') {
-      window.removeEventListener('deviceorientation', this.onOrientation);
+    if (typeof window !== 'undefined') {
+      if (this.listening) {
+        window.removeEventListener('deviceorientation', this.onOrientation);
+      }
+      if (this.motionListening) {
+        window.removeEventListener('devicemotion', this.onMotion);
+      }
     }
     this.listening = false;
+    this.motionListening = false;
     this.active = false;
+    this.shakeListeners.clear();
   }
 
   private attach(): void {
     if (this.listening || typeof window === 'undefined') return;
     this.listening = true;
     window.addEventListener('deviceorientation', this.onOrientation, { passive: true });
+  }
+
+  private attachMotion(): void {
+    if (this.motionListening || typeof window === 'undefined') return;
+    this.motionListening = true;
+    window.addEventListener('devicemotion', this.onMotion, { passive: true });
   }
 }
