@@ -6,6 +6,7 @@ import {
   applySoftRotationLimit,
   type RoseRotationLimits,
 } from '../engine/auroraRose';
+import { rasterizeAsciiDedication } from '../engine/dedication';
 import type { GiftAudio } from '../engine/giftAudio';
 import { measureCellMetrics } from '../engine/glyphAtlas';
 import type { GyroscopeEngine } from '../engine/gyroscope';
@@ -30,8 +31,6 @@ export interface AuroraRoseSceneProps {
   crtMode?: CrtMode;
   /** Optional custom rotation bounds. */
   limits?: RoseRotationLimits;
-  /** Optional poetic caption shown softly once the rose is revealed. */
-  caption?: string;
   /** Optional callback to replay from Scene 1. */
   onReplay?: () => void;
 }
@@ -51,7 +50,6 @@ export function AuroraRoseScene({
   onToggleMute,
   crtMode = 'fluorescent',
   limits = DEFAULT_ROSE_LIMITS,
-  caption = 'para ti',
   onReplay,
 }: AuroraRoseSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -104,28 +102,53 @@ export function AuroraRoseScene({
     let width = Math.max(240, container.clientWidth || window.innerWidth);
     let height = Math.max(240, container.clientHeight || window.innerHeight);
 
-    // Finer ASCII grid on mobile phones for intricate petals, crooked stem, thorns & multi-tone leaves
+    // Classic detailed ASCII grid for the rose + dedicated micro-ASCII overlay layer (4.2px mobile)
+    // for the HD 3D honeybee, Morpho Sapphire butterfly & sculpted ASCII heart + integrated ASCII dedication!
     const baseFont = width < 640 ? 7.5 : 10;
+    const baseOverlayFont = width < 640 ? 4.2 : 5.4;
+    const baseDedicationFont = width < 640 ? 11.5 : 13.5;
     let adaptiveBoost = 0;
     let currentFont = baseFont;
+    let currentOverlayFont = baseOverlayFont;
+    let currentDedicationFont = baseDedicationFont;
     let grid: GridBuffer = createGridBuffer(1, 1, 5, 10);
+    let overlayGrid: GridBuffer = createGridBuffer(1, 1, 2.6, 5);
+    let dedicationGrid: GridBuffer = createGridBuffer(1, 1, 7, 13);
 
     const rebuildGrid = (force = false) => {
       const targetFont = Math.max(7, Math.min(20, baseFont + adaptiveBoost));
+      const targetOverlayFont = Math.max(3.8, Math.min(9, baseOverlayFont + adaptiveBoost * 0.45));
+      const targetDedicationFont = width < 640 ? 11.5 : 13.5;
       const metrics = measureCellMetrics(targetFont);
       const cols = Math.max(18, Math.ceil(width / metrics.cellW));
       const rows = Math.max(16, Math.ceil(height / metrics.cellH));
 
+      const oMetrics = measureCellMetrics(targetOverlayFont);
+      const oCols = Math.max(32, Math.ceil(width / oMetrics.cellW));
+      const oRows = Math.max(28, Math.ceil(height / oMetrics.cellH));
+
+      const dMetrics = measureCellMetrics(targetDedicationFont);
+      const dCols = Math.max(28, Math.floor(width / dMetrics.cellW));
+
       if (
         force ||
         currentFont !== targetFont ||
+        currentOverlayFont !== targetOverlayFont ||
+        currentDedicationFont !== targetDedicationFont ||
         grid.cols !== cols ||
         grid.rows !== rows ||
+        overlayGrid.cols !== oCols ||
+        overlayGrid.rows !== oRows ||
+        dedicationGrid.cols !== dCols ||
         Math.abs(grid.cellW - metrics.cellW) > 0.05 ||
         Math.abs(grid.cellH - metrics.cellH) > 0.05
       ) {
         currentFont = targetFont;
+        currentOverlayFont = targetOverlayFont;
+        currentDedicationFont = targetDedicationFont;
         grid = createGridBuffer(cols, rows, metrics.cellW, metrics.cellH);
+        overlayGrid = createGridBuffer(oCols, oRows, oMetrics.cellW, oMetrics.cellH);
+        dedicationGrid = createGridBuffer(dCols, 1, dMetrics.cellW, dMetrics.cellH);
         renderer.resize(width, height, window.devicePixelRatio || 1, targetFont);
       }
     };
@@ -185,8 +208,12 @@ export function AuroraRoseScene({
         setRoseReady(true);
       }
 
-      // Advance the 3 enchanting 3D honeybees visiting the rose
+      // Advance the HD 3D honeybee & Morpho Sapphire butterfly visiting the rose
       engine.stepBees(dt, elapsed);
+      if (engine.butterfly.justArrived) {
+        audio.playButterflyArrive();
+        haptics.butterflyArrive();
+      }
 
       // Sample phone gyroscope tilt for reactive 3D light + gentle physical parallax
       const tilt = gyro ? gyro.sample(dt) : { x: 0, y: 0, active: false };
@@ -226,23 +253,53 @@ export function AuroraRoseScene({
         lim.maxPitchUp + 0.14
       );
 
-      engine.rasterize(grid, {
-        time: elapsed,
-        yaw: combinedYaw,
-        pitch: combinedPitch,
-        reveal,
-        gyroX: tilt.x,
-        gyroY: tilt.y,
-        pointerLightX: st.pointerLightX,
-        pointerLightY: st.pointerLightY,
-        pointerLightStrength: st.pointerLightStrength,
-      });
+      engine.rasterize(
+        grid,
+        {
+          time: elapsed,
+          yaw: combinedYaw,
+          pitch: combinedPitch,
+          reveal,
+          gyroX: tilt.x,
+          gyroY: tilt.y,
+          pointerLightX: st.pointerLightX,
+          pointerLightY: st.pointerLightY,
+          pointerLightStrength: st.pointerLightStrength,
+        },
+        overlayGrid
+      );
 
-      renderer.render(grid, {
-        mode: crtMode,
-        intensity: crtIntensity,
-        time: elapsed,
-      });
+      const dedicationLayout = rasterizeAsciiDedication(
+        dedicationGrid,
+        overlayGrid,
+        width,
+        height,
+        elapsed,
+        reveal,
+        tilt.x,
+        tilt.y
+      );
+
+      renderer.render(
+        grid,
+        {
+          mode: crtMode,
+          intensity: crtIntensity,
+          time: elapsed,
+        },
+        [
+          {
+            grid: overlayGrid,
+            fontSize: currentOverlayFont,
+          },
+          {
+            grid: dedicationGrid,
+            fontSize: currentDedicationFont,
+            offsetX: dedicationLayout.textOffsetX,
+            offsetY: dedicationLayout.textOffsetY,
+          },
+        ]
+      );
 
       // Gentle adaptive quality guard for older phones
       const workMs = performance.now() - workStart;
@@ -299,15 +356,22 @@ export function AuroraRoseScene({
       // Ignore unsupported capture
     }
 
-    // Check if the user touched one of the 3 bees -> gentle detach + playful return!
+    // Check if the user touched the Morpho butterfly or the honeybee!
     const rect = containerRef.current?.getBoundingClientRect();
     const localX = rect ? e.clientX - rect.left : e.clientX;
     const localY = rect ? e.clientY - rect.top : e.clientY;
-    const startledBee = engineRef.current?.tryStartleBeeAt(localX, localY, elapsedRef.current);
+    const touchedCritter = engineRef.current?.tryTouchCritterAt(localX, localY, elapsedRef.current, 56, 68);
 
-    if (startledBee) {
+    if (touchedCritter?.kind === 'butterfly') {
+      audio.playButterflyFlutter();
+      haptics.butterflyFlutter();
+    } else if (touchedCritter?.kind === 'bee') {
       audio.playBeeFlutter();
-      haptics.beeFlutter();
+      if (touchedCritter.departed) {
+        haptics.sceneTransition();
+      } else {
+        haptics.beeFlutter();
+      }
     } else if (roseReady) {
       haptics.softTouch();
     }
@@ -327,15 +391,25 @@ export function AuroraRoseScene({
     st.lastY = e.clientY;
     updatePointerLight(e.clientX, e.clientY);
 
-    // Brushing directly over a perched bee while dragging also playfully lifts it off the rose!
+    // Brushing directly over the butterfly or honeybee while dragging triggers its playful reaction!
+    let brushedCritter = false;
     const rect = containerRef.current?.getBoundingClientRect();
     if (rect && engineRef.current) {
       const localX = e.clientX - rect.left;
       const localY = e.clientY - rect.top;
-      const brushed = engineRef.current.bees.tryStartleAt(localX, localY, elapsedRef.current, 26);
-      if (brushed && brushed.stateTime === 0) {
+      const brushed = engineRef.current.tryTouchCritterAt(localX, localY, elapsedRef.current, 38, 48);
+      if (brushed?.kind === 'butterfly') {
+        brushedCritter = true;
+        audio.playButterflyFlutter();
+        haptics.butterflyFlutter();
+      } else if (brushed?.kind === 'bee') {
+        brushedCritter = true;
         audio.playBeeFlutter();
-        haptics.beeFlutter();
+        if (brushed.departed) {
+          haptics.sceneTransition();
+        } else {
+          haptics.beeFlutter();
+        }
       }
     }
 
@@ -360,7 +434,7 @@ export function AuroraRoseScene({
 
     if (softYaw.hitLimit || softPitch.hitLimit) {
       haptics.rotationBoundary();
-    } else if (roseReady && moveDist > 5) {
+    } else if (!brushedCritter && roseReady && moveDist > 5) {
       audio.playRoseShimmer(Math.min(1, moveDist / 32));
     }
   };
@@ -403,12 +477,6 @@ export function AuroraRoseScene({
       />
 
       {useCssCrtFallback && <div className="aurora-crt-overlay" aria-hidden="true" />}
-
-      {caption !== '' && (
-        <div className={`aurora-rose-caption ${roseReady ? 'is-visible' : ''}`} aria-live="polite">
-          {caption}
-        </div>
-      )}
 
       <div
         className="aurora-corner-hud"

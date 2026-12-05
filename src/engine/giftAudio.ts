@@ -44,6 +44,8 @@ export class GiftAudio {
   private muted: boolean;
   private lastPopTime = 0;
   private lastShimmerTime = 0;
+  private lastBuzzTime = 0;
+  private lastButterflyTime = 0;
   private popChimeStep = 0;
 
   constructor(muted = false) {
@@ -198,6 +200,8 @@ export class GiftAudio {
     if (ctx.state === 'suspended') void ctx.resume();
 
     const now = ctx.currentTime;
+    // Never overlap musical rose shimmer bells right after touching the bee or butterfly
+    if (now - this.lastBuzzTime < 0.65 || now - this.lastButterflyTime < 0.55) return;
     if (now - this.lastShimmerTime < 0.34) return;
     this.lastShimmerTime = now;
 
@@ -208,7 +212,9 @@ export class GiftAudio {
   }
 
   /**
-   * Playful, delicate fairy-chime flutter when gently touching one of the bees on the rose.
+   * Unmistakable, dry, organic honeybee wing-buzz ("bzzzz-bzz") when touching or brushing the bee.
+   * Deliberately non-musical (no pitched melody/chimes/reverb): dual detuned wingbeat pulse waves
+   * sculpted through insect formant resonances (~840Hz & ~1980Hz) + wing-modulated air flutter.
    */
   playBeeFlutter(): void {
     if (this.muted || typeof window === 'undefined') return;
@@ -217,13 +223,186 @@ export class GiftAudio {
     if (ctx.state === 'suspended') void ctx.resume();
 
     const now = ctx.currentTime;
-    // Two tiny ascending crystalline fairy notes + a whisper-soft airy lift
-    const baseIdx = Math.floor(Math.random() * (SHIMMER_NOTES_HZ.length - 1));
-    const f1 = SHIMMER_NOTES_HZ[baseIdx];
-    const f2 = SHIMMER_NOTES_HZ[baseIdx + 1];
-    this.triggerCrystalBell(ctx, now, f1, 0.026, 0.85);
-    this.triggerCrystalBell(ctx, now + 0.065, f2, 0.022, 1.05);
-    this.triggerAuroraBreath(ctx, now, 0.24, 0.018);
+    if (now - this.lastBuzzTime < 0.26) return;
+    this.lastBuzzTime = now;
+
+    const duration = 0.54;
+    const baseHz = 182 + Math.random() * 14; // Real honeybee wingbeat (~182-196Hz)
+
+    // 1. Dual slightly detuned sawtooth oscillators for gritty organic insect wing-buzz
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(baseHz, now);
+    osc1.frequency.linearRampToValueAtTime(baseHz * 1.07, now + 0.14);
+    osc1.frequency.linearRampToValueAtTime(baseHz * 0.96, now + 0.32);
+    osc1.frequency.linearRampToValueAtTime(baseHz * 1.04, now + 0.42);
+    osc1.frequency.linearRampToValueAtTime(baseHz * 0.94, now + duration);
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'sawtooth';
+    osc2.frequency.setValueAtTime(baseHz * 1.018, now);
+    osc2.frequency.linearRampToValueAtTime(baseHz * 1.088, now + 0.14);
+    osc2.frequency.linearRampToValueAtTime(baseHz * 0.975, now + duration);
+
+    const oscMix = ctx.createGain();
+    oscMix.gain.setValueAtTime(0.6, now);
+
+    // Rapid organic aerodynamic wing-jitter FM (breaks any steady synth/musical feel)
+    const jitterLfo = ctx.createOscillator();
+    jitterLfo.type = 'sine';
+    jitterLfo.frequency.setValueAtTime(34, now);
+    const jitterDepth = ctx.createGain();
+    jitterDepth.gain.setValueAtTime(6.5, now);
+    jitterLfo.connect(jitterDepth);
+    jitterDepth.connect(osc1.frequency);
+    jitterDepth.connect(osc2.frequency);
+
+    // 2. Parallel insect buzz formants: warm chest buzz (840Hz) + crisp "zzzz" wing buzz (1980Hz)
+    const formantLow = ctx.createBiquadFilter();
+    formantLow.type = 'bandpass';
+    formantLow.frequency.setValueAtTime(840, now);
+    formantLow.Q.setValueAtTime(2.1, now);
+    const formantLowGain = ctx.createGain();
+    formantLowGain.gain.setValueAtTime(0.95, now);
+
+    const formantBuzz = ctx.createBiquadFilter();
+    formantBuzz.type = 'bandpass';
+    formantBuzz.frequency.setValueAtTime(1920, now);
+    formantBuzz.frequency.linearRampToValueAtTime(2280, now + 0.16);
+    formantBuzz.frequency.linearRampToValueAtTime(1750, now + duration);
+    formantBuzz.Q.setValueAtTime(2.4, now);
+    const formantBuzzGain = ctx.createGain();
+    formantBuzzGain.gain.setValueAtTime(1.25, now);
+
+    const smoothCeiling = ctx.createBiquadFilter();
+    smoothCeiling.type = 'lowpass';
+    smoothCeiling.frequency.setValueAtTime(3600, now);
+
+    // Subtle rapid amplitude flutter (~29Hz) so you feel the tiny rapid wing strokes
+    const flutterGate = ctx.createGain();
+    flutterGate.gain.setValueAtTime(0.84, now);
+    const flutterLfo = ctx.createOscillator();
+    flutterLfo.type = 'sine';
+    flutterLfo.frequency.setValueAtTime(29, now);
+    const flutterDepth = ctx.createGain();
+    flutterDepth.gain.setValueAtTime(0.24, now);
+    flutterLfo.connect(flutterDepth);
+    flutterDepth.connect(flutterGate.gain);
+
+    // Natural startle-and-curve-back buzz contour (dry, intimate, zero reverb!)
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    env.gain.linearRampToValueAtTime(0.18, now + 0.22);
+    env.gain.linearRampToValueAtTime(0.11, now + 0.31);
+    env.gain.linearRampToValueAtTime(0.17, now + 0.4);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    osc1.connect(oscMix);
+    osc2.connect(oscMix);
+    oscMix.connect(formantLow);
+    oscMix.connect(formantBuzz);
+    formantLow.connect(formantLowGain);
+    formantBuzz.connect(formantBuzzGain);
+    formantLowGain.connect(smoothCeiling);
+    formantBuzzGain.connect(smoothCeiling);
+    smoothCeiling.connect(flutterGate);
+    flutterGate.connect(env);
+    env.connect(this.masterGain);
+
+    const stopAt = now + duration + 0.04;
+    osc1.start(now);
+    osc2.start(now);
+    jitterLfo.start(now);
+    flutterLfo.start(now);
+    osc1.stop(stopAt);
+    osc2.stop(stopAt);
+    jitterLfo.stop(stopAt);
+    flutterLfo.stop(stopAt);
+
+    // 3. Wingbeat-modulated airy noise layer ("zzz-fff" wing turbulence, dry!)
+    if (this.noiseBuffer) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this.noiseBuffer;
+      noise.loop = true;
+
+      const airBp = ctx.createBiquadFilter();
+      airBp.type = 'bandpass';
+      airBp.frequency.setValueAtTime(2350, now);
+      airBp.Q.setValueAtTime(1.8, now);
+
+      const airModGain = ctx.createGain();
+      airModGain.gain.setValueAtTime(0.055, now);
+      const airModOsc = ctx.createOscillator();
+      airModOsc.type = 'sine';
+      airModOsc.frequency.setValueAtTime(baseHz, now);
+      const airModDepth = ctx.createGain();
+      airModDepth.gain.setValueAtTime(0.045, now);
+      airModOsc.connect(airModDepth);
+      airModDepth.connect(airModGain.gain);
+
+      const airEnv = ctx.createGain();
+      airEnv.gain.setValueAtTime(0.0001, now);
+      airEnv.gain.linearRampToValueAtTime(0.9, now + 0.03);
+      airEnv.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      noise.connect(airBp);
+      airBp.connect(airModGain);
+      airModGain.connect(airEnv);
+      airEnv.connect(this.masterGain);
+
+      noise.start(now);
+      airModOsc.start(now);
+      noise.stop(stopAt);
+      airModOsc.stop(stopAt);
+    }
+  }
+
+  /**
+   * Dreamy ascending celestial harp & soft twilight pad when the Morpho Sapphire butterfly arrives.
+   */
+  playButterflyArrive(): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+
+    const now = ctx.currentTime;
+    this.lastButterflyTime = now;
+
+    // Gentle airy aurora breeze
+    this.triggerAuroraBreath(ctx, now, 2.0, 0.032);
+
+    // Ascending dreamy high celesta/harp notes (Lydian Maj9 sparkle)
+    const arrivalNotes = [587.33, 739.99, 880.0, 1108.73, 1318.51, 1479.98];
+    for (let i = 0; i < arrivalNotes.length; i++) {
+      this.triggerCrystalBell(ctx, now + 0.05 + i * 0.11, arrivalNotes[i], 0.03 * (1 - i * 0.07), 1.95);
+    }
+
+    // Soft glowing harmonic fifth pad underneath
+    this.triggerWarmPadNote(ctx, now + 0.15, 369.99, 0.024, 3.4); // F#4
+    this.triggerWarmPadNote(ctx, now + 0.3, 554.37, 0.022, 3.2);  // C#5
+  }
+
+  /**
+   * Silky, weightless magical wing-flutter when touching or brushing the Morpho butterfly.
+   */
+  playButterflyFlutter(): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+
+    const now = ctx.currentTime;
+    if (now - this.lastButterflyTime < 0.3) return;
+    this.lastButterflyTime = now;
+
+    // Soft silky wing air-lift + 3 gossamer high celesta glints
+    this.triggerAuroraBreath(ctx, now, 0.42, 0.022);
+    const startIdx = Math.floor(Math.random() * (SHIMMER_NOTES_HZ.length - 2));
+    this.triggerCrystalBell(ctx, now, SHIMMER_NOTES_HZ[startIdx], 0.024, 1.15);
+    this.triggerCrystalBell(ctx, now + 0.075, SHIMMER_NOTES_HZ[startIdx + 1], 0.022, 1.25);
+    this.triggerCrystalBell(ctx, now + 0.16, SHIMMER_NOTES_HZ[startIdx + 2], 0.018, 1.45);
   }
 
   dispose(): void {

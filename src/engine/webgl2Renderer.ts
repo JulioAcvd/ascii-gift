@@ -1,7 +1,7 @@
 import { getCrtProfile } from './crt';
 import { buildGlyphAtlas } from './glyphAtlas';
 import { BACKGROUND_RGB } from './palette';
-import type { AsciiRenderer } from './renderer';
+import type { AsciiOverlayLayer, AsciiRenderer } from './renderer';
 import type { ActiveBackend, CrtRenderParams, GridBuffer } from './types';
 
 const VERTEX_SHADER_SRC = `#version 300 es
@@ -13,6 +13,7 @@ layout(location = 1) in vec4 aColor;
 uniform int uCols;
 uniform vec2 uCellSize;
 uniform vec2 uViewport;
+uniform vec2 uOffset;
 uniform float uGlyphCount;
 
 out vec2 vUv;
@@ -40,15 +41,17 @@ void main() {
   int row = idx / uCols;
 
   vec2 corner = QUAD_POS[gl_VertexID];
-  vec2 pixelPos = (vec2(float(col), float(row)) + corner) * uCellSize;
+  vec2 pixelPos = uOffset + (vec2(float(col), float(row)) + corner) * uCellSize;
 
   vec2 ndc = (pixelPos / uViewport) * 2.0 - 1.0;
   ndc.y = -ndc.y;
   gl_Position = vec4(ndc, 0.0, 1.0);
 
   float g = float(aGlyph);
-  float u0 = g / uGlyphCount;
-  float u1 = (g + 1.0) / uGlyphCount;
+  // Subtle UV inset prevents adjacent atlas cells from bleeding under linear filtering
+  float pad = 0.015 / uGlyphCount;
+  float u0 = g / uGlyphCount + pad;
+  float u1 = (g + 1.0) / uGlyphCount - pad;
   vUv = vec2(mix(u0, u1, corner.x), corner.y);
   vColor = aColor;
 }
@@ -138,32 +141,44 @@ void main() {
   vec2 texel = 1.0 / max(uResolution, vec2(1.0));
   float radial = length(uv * 2.0 - 1.0);
 
-  // 1. Analog RGB phosphor convergence offset (slightly stronger toward tube corners)
-  float caPx = uChromaticPx * (0.65 + 0.55 * radial);
+  // 1. Crisp core glyph sample + ultra-subtle analog RGB phosphor convergence (zero double-vision blur)
+  float caPx = uChromaticPx * (0.5 + 0.5 * radial);
   vec2 caShift = vec2(caPx * texel.x, 0.0);
 
-  float r = texture(uScene, clamp(uv + caShift, 0.0, 1.0)).r;
-  float g = texture(uScene, uv).g;
-  float b = texture(uScene, clamp(uv - caShift, 0.0, 1.0)).b;
-  vec3 baseCol = vec3(r, g, b);
+  vec3 sharpCol = texture(uScene, uv).rgb;
+  vec3 caCol = vec3(
+    texture(uScene, clamp(uv + caShift, 0.0, 1.0)).r,
+    sharpCol.g,
+    texture(uScene, clamp(uv - caShift, 0.0, 1.0)).b
+  );
+  // Keep glyph strokes razor-sharp while retaining subtle phosphor edge tint
+  vec3 baseCol = mix(sharpCol, caCol, clamp(uChromaticPx * 0.45, 0.0, 0.85));
 
-  // 2. Phosphor bloom / halation (wide luminous kernel for fluorescent CRT glow!)
-  vec3 glow = vec3(0.0);
+  // 2. Silky tight Gaussian phosphor halo (12 radial taps, zero detached ghost copies!)
   if (uBloom > 0.01) {
-    vec2 r1 = texel * 1.95;
-    vec2 r2 = texel * 4.35;
-    glow += texture(uScene, clamp(uv + vec2(r1.x, 0.0), 0.0, 1.0)).rgb * 0.16;
-    glow += texture(uScene, clamp(uv - vec2(r1.x, 0.0), 0.0, 1.0)).rgb * 0.16;
-    glow += texture(uScene, clamp(uv + vec2(0.0, r1.y), 0.0, 1.0)).rgb * 0.16;
-    glow += texture(uScene, clamp(uv - vec2(0.0, r1.y), 0.0, 1.0)).rgb * 0.16;
-    glow += texture(uScene, clamp(uv + vec2(r2.x, r2.y), 0.0, 1.0)).rgb * 0.09;
-    glow += texture(uScene, clamp(uv + vec2(-r2.x, r2.y), 0.0, 1.0)).rgb * 0.09;
-    glow += texture(uScene, clamp(uv + vec2(r2.x, -r2.y), 0.0, 1.0)).rgb * 0.09;
-    glow += texture(uScene, clamp(uv + vec2(-r2.x, -r2.y), 0.0, 1.0)).rgb * 0.09;
+    vec2 r1 = texel * 1.15;
+    vec2 r2 = texel * 2.35;
+    vec3 ring1 =
+      texture(uScene, clamp(uv + vec2(r1.x, 0.0), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv - vec2(r1.x, 0.0), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv + vec2(0.0, r1.y), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv - vec2(0.0, r1.y), 0.0, 1.0)).rgb;
+    vec3 ring1d =
+      texture(uScene, clamp(uv + vec2(r1.x, r1.y), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv + vec2(-r1.x, r1.y), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv + vec2(r1.x, -r1.y), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv + vec2(-r1.x, -r1.y), 0.0, 1.0)).rgb;
+    vec3 ring2 =
+      texture(uScene, clamp(uv + vec2(r2.x, 0.0), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv - vec2(r2.x, 0.0), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv + vec2(0.0, r2.y), 0.0, 1.0)).rgb +
+      texture(uScene, clamp(uv - vec2(0.0, r2.y), 0.0, 1.0)).rgb;
 
-    // Emphasize bright phosphor characters over dark background without washing saturated hues white
-    vec3 brightGlow = max(glow - vec3(0.032, 0.038, 0.06), vec3(0.0));
-    baseCol += brightGlow * uBloom * 0.96;
+    vec3 glow = ring1 * 0.135 + ring1d * 0.075 + ring2 * 0.04;
+
+    // Emphasize soft luminous phosphor aura around bright characters without duplicating text
+    vec3 brightGlow = max(glow - vec3(0.042, 0.048, 0.072), vec3(0.0));
+    baseCol += brightGlow * uBloom * 0.72;
   }
 
   // 3. Vibrant CRT phosphor color lift with hue-preserving soft highlight roll-off
@@ -251,6 +266,17 @@ function linkProgram(gl: WebGL2RenderingContext, vsSrc: string, fsSrc: string): 
   return program;
 }
 
+interface OverlayGpuSlot {
+  vao: WebGLVertexArrayObject;
+  glyphVbo: WebGLBuffer;
+  colorVbo: WebGLBuffer;
+  atlasTex: WebGLTexture;
+  capacity: number;
+  glyphCount: number;
+  atlasFontSize: number;
+  atlasDpr: number;
+}
+
 export class WebGL2AsciiRenderer implements AsciiRenderer {
   readonly backend: ActiveBackend = 'webgl2';
 
@@ -261,6 +287,9 @@ export class WebGL2AsciiRenderer implements AsciiRenderer {
   private glyphVbo: WebGLBuffer;
   private colorVbo: WebGLBuffer;
   private atlasTex: WebGLTexture;
+
+  // Optional finer/custom ASCII overlay passes drawn into the same FBO before CRT post-processing
+  private overlaySlots: OverlayGpuSlot[] = [];
 
   // Offscreen FBO + CRT post-process pipeline
   private postProgram: WebGLProgram;
@@ -273,6 +302,7 @@ export class WebGL2AsciiRenderer implements AsciiRenderer {
   private uColsLoc: WebGLUniformLocation | null;
   private uCellSizeLoc: WebGLUniformLocation | null;
   private uViewportLoc: WebGLUniformLocation | null;
+  private uOffsetLoc: WebGLUniformLocation | null;
   private uGlyphCountLoc: WebGLUniformLocation | null;
   private uAtlasLoc: WebGLUniformLocation | null;
 
@@ -327,6 +357,7 @@ export class WebGL2AsciiRenderer implements AsciiRenderer {
     this.uColsLoc = gl.getUniformLocation(this.program, 'uCols');
     this.uCellSizeLoc = gl.getUniformLocation(this.program, 'uCellSize');
     this.uViewportLoc = gl.getUniformLocation(this.program, 'uViewport');
+    this.uOffsetLoc = gl.getUniformLocation(this.program, 'uOffset');
     this.uGlyphCountLoc = gl.getUniformLocation(this.program, 'uGlyphCount');
     this.uAtlasLoc = gl.getUniformLocation(this.program, 'uAtlas');
 
@@ -393,7 +424,7 @@ export class WebGL2AsciiRenderer implements AsciiRenderer {
   resize(width: number, height: number, dpr: number, fontSize: number): void {
     this.viewportW = Math.max(1, width);
     this.viewportH = Math.max(1, height);
-    this.dpr = Math.max(1, Math.min(2.5, dpr));
+    this.dpr = Math.max(1, Math.min(3, dpr));
 
     this.backingW = Math.max(1, Math.round(this.viewportW * this.dpr));
     this.backingH = Math.max(1, Math.round(this.viewportH * this.dpr));
@@ -408,7 +439,11 @@ export class WebGL2AsciiRenderer implements AsciiRenderer {
     }
   }
 
-  render(grid: GridBuffer, crt?: CrtRenderParams): void {
+  render(
+    grid: GridBuffer,
+    crt?: CrtRenderParams,
+    overlays?: AsciiOverlayLayer | readonly AsciiOverlayLayer[]
+  ): void {
     const gl = this.gl;
     const cellCount = grid.cols * grid.rows;
     if (cellCount <= 0) return;
@@ -450,12 +485,48 @@ export class WebGL2AsciiRenderer implements AsciiRenderer {
     gl.uniform1i(this.uColsLoc, grid.cols);
     gl.uniform2f(this.uCellSizeLoc, grid.cellW, grid.cellH);
     gl.uniform2f(this.uViewportLoc, this.viewportW, this.viewportH);
+    gl.uniform2f(this.uOffsetLoc, 0, 0);
     gl.uniform1f(this.uGlyphCountLoc, this.glyphCount);
     gl.uniform1i(this.uAtlasLoc, 0);
 
-    // Pass 1: Single instanced draw call for the entire ASCII grid
+    // Pass 1A: Single instanced draw call for the main ASCII grid
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, cellCount);
     gl.bindVertexArray(null);
+
+    // Pass 1B (optional): Additional ASCII overlay layers (e.g. 4.2px micro-ASCII insects & heart,
+    // plus integrated ASCII dedication banner) drawn into the SAME FBO before CRT post-processing!
+    if (overlays) {
+      const list: readonly AsciiOverlayLayer[] = Array.isArray(overlays) ? overlays : [overlays];
+      for (let i = 0; i < list.length; i++) {
+        const layer = list[i];
+        const oGrid = layer.grid;
+        const oCells = oGrid.cols * oGrid.rows;
+        if (oCells <= 0) continue;
+
+        const slot = this.ensureOverlaySlot(i, oCells, layer.fontSize);
+        if (!slot) continue;
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, slot.glyphVbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, oGrid.glyphIdx);
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, slot.colorVbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, oGrid.rgba);
+
+        gl.bindVertexArray(slot.vao);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, slot.atlasTex);
+
+        gl.uniform1i(this.uColsLoc, oGrid.cols);
+        gl.uniform2f(this.uCellSizeLoc, oGrid.cellW, oGrid.cellH);
+        gl.uniform2f(this.uViewportLoc, this.viewportW, this.viewportH);
+        gl.uniform2f(this.uOffsetLoc, layer.offsetX ?? 0, layer.offsetY ?? 0);
+        gl.uniform1f(this.uGlyphCountLoc, slot.glyphCount);
+        gl.uniform1i(this.uAtlasLoc, 0);
+
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, oCells);
+        gl.bindVertexArray(null);
+      }
+    }
 
     if (!useCrt || !crt) return;
 
@@ -496,8 +567,76 @@ export class WebGL2AsciiRenderer implements AsciiRenderer {
     gl.deleteBuffer(this.colorVbo);
     gl.deleteVertexArray(this.vao);
     gl.deleteVertexArray(this.postVao);
+    for (const slot of this.overlaySlots) {
+      gl.deleteTexture(slot.atlasTex);
+      gl.deleteBuffer(slot.glyphVbo);
+      gl.deleteBuffer(slot.colorVbo);
+      gl.deleteVertexArray(slot.vao);
+    }
+    this.overlaySlots = [];
     gl.deleteProgram(this.program);
     gl.deleteProgram(this.postProgram);
+  }
+
+  private ensureOverlaySlot(index: number, cellCount: number, fontSize: number): OverlayGpuSlot | null {
+    const gl = this.gl;
+    while (this.overlaySlots.length <= index) {
+      const vao = gl.createVertexArray();
+      const glyphVbo = gl.createBuffer();
+      const colorVbo = gl.createBuffer();
+      const atlasTex = gl.createTexture();
+      if (!vao || !glyphVbo || !colorVbo || !atlasTex) return null;
+
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, glyphVbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribIPointer(0, 1, gl.UNSIGNED_BYTE, 0, 0);
+      gl.vertexAttribDivisor(0, 1);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, colorVbo);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0);
+      gl.vertexAttribDivisor(1, 1);
+      gl.bindVertexArray(null);
+
+      this.overlaySlots.push({
+        vao,
+        glyphVbo,
+        colorVbo,
+        atlasTex,
+        capacity: 0,
+        glyphCount: 1,
+        atlasFontSize: -1,
+        atlasDpr: -1,
+      });
+    }
+
+    const slot = this.overlaySlots[index];
+    if (cellCount > slot.capacity) {
+      slot.capacity = cellCount;
+      gl.bindBuffer(gl.ARRAY_BUFFER, slot.glyphVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, slot.capacity, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, slot.colorVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, slot.capacity * 4, gl.DYNAMIC_DRAW);
+    }
+
+    if (Math.abs(slot.atlasFontSize - fontSize) > 0.05 || Math.abs(slot.atlasDpr - this.dpr) > 0.05) {
+      const atlas = buildGlyphAtlas(fontSize, this.dpr);
+      slot.glyphCount = atlas.glyphCount;
+      slot.atlasFontSize = fontSize;
+      slot.atlasDpr = this.dpr;
+
+      gl.bindTexture(gl.TEXTURE_2D, slot.atlasTex);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+
+    return slot;
   }
 
   private ensureFboSize(): void {

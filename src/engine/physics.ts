@@ -77,6 +77,10 @@ export class BubbleSimulation {
   pointerVy = 0;
   pointerActive = false;
 
+  /** Normalized gyroscope tilt [-1.35..1.35] X, [-1.25..1.25] Y for gentle snowglobe drift & star parallax. */
+  tiltX = 0;
+  tiltY = 0;
+
   private nextId = 1;
   private rng: () => number;
   private respawnTimer = 0;
@@ -119,6 +123,11 @@ export class BubbleSimulation {
 
   setTargetBubbleCount(count: number): void {
     this.targetBubbleCount = Math.max(1, Math.min(48, Math.round(count)));
+  }
+
+  setTilt(x: number, y: number): void {
+    this.tiltX = clamp(x, -1.35, 1.35);
+    this.tiltY = clamp(y, -1.25, 1.25);
   }
 
   setPointer(x: number, y: number, active: boolean, dt = FIXED_DT): void {
@@ -670,12 +679,14 @@ export class BubbleSimulation {
       const currentScale = 1 - gf * 0.38;
       const fx =
         (Math.sin(b.y * 0.0042 + t * 0.34 + b.driftSeed) * 12.5 +
-          Math.cos(b.x * 0.0031 - t * 0.23 + b.driftSeed * 1.7) * 7.5) *
+          Math.cos(b.x * 0.0031 - t * 0.23 + b.driftSeed * 1.7) * 7.5 +
+          this.tiltX * 18.0) *
         currentScale;
       const weightPull = -1.4 + gf * 11.2; // small: gentle upward lift; giant: slow heavy downward glide
       const fy =
         (Math.cos(b.x * 0.0038 + t * 0.29 + b.driftSeed * 0.8) * 12.0 +
-          Math.sin(b.y * 0.0034 + t * 0.21 - b.driftSeed) * 6.5) *
+          Math.sin(b.y * 0.0034 + t * 0.21 - b.driftSeed) * 6.5 +
+          this.tiltY * 14.0) *
           currentScale +
         weightPull;
 

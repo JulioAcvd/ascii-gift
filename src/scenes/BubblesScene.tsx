@@ -197,6 +197,9 @@ export function BubblesScene({
 
       const workStart = performance.now();
 
+      const tilt = gyroRef.current ? gyroRef.current.sample(clampedDtSec) : { x: 0, y: 0, active: false };
+      sim.setTilt(tilt.x, tilt.y);
+
       accumulator += clampedDtSec;
       let steps = 0;
       while (accumulator >= FIXED_DT && steps < 6) {

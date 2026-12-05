@@ -2,10 +2,23 @@ import { Canvas2DAsciiRenderer } from './canvas2dRenderer';
 import type { ActiveBackend, CrtRenderParams, GridBuffer, RendererMode } from './types';
 import { WebGL2AsciiRenderer } from './webgl2Renderer';
 
+export interface AsciiOverlayLayer {
+  grid: GridBuffer;
+  fontSize: number;
+  /** Optional horizontal pixel offset (CSS px) for subtle glass-plane parallax alignment. */
+  offsetX?: number;
+  /** Optional vertical pixel offset (CSS px) for aligning compact banner/dedication layers. */
+  offsetY?: number;
+}
+
 export interface AsciiRenderer {
   readonly backend: ActiveBackend;
   resize(width: number, height: number, dpr: number, fontSize: number): void;
-  render(grid: GridBuffer, crt?: CrtRenderParams): void;
+  render(
+    grid: GridBuffer,
+    crt?: CrtRenderParams,
+    overlays?: AsciiOverlayLayer | readonly AsciiOverlayLayer[]
+  ): void;
   dispose(): void;
 }
 

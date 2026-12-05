@@ -25,29 +25,6 @@
   height: 100%;
 }
 
-.aurora-rose-caption {
-  position: absolute;
-  left: 50%;
-  bottom: calc(36px + env(safe-area-inset-bottom, 0px));
-  transform: translate(-50%, 10px);
-  font-size: 13px;
-  letter-spacing: 0.24em;
-  text-transform: lowercase;
-  color: var(--ar-fg-soft);
-  text-shadow:
-    0 0 18px rgba(255, 118, 166, 0.52),
-    0 2px 12px rgba(7, 9, 15, 0.92);
-  pointer-events: none;
-  z-index: 10;
-  opacity: 0;
-  transition: opacity 1200ms ease, transform 1200ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.aurora-rose-caption.is-visible {
-  opacity: 0.92;
-  transform: translate(-50%, 0);
-}
-
 .aurora-corner-hud {
   position: absolute;
   top: calc(16px + env(safe-area-inset-top, 0px));

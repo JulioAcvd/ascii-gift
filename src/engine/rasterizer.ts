@@ -135,8 +135,8 @@ function rasterizeBackground(
 
   if (style === 'atmosphere') {
     // 1. Subtle full-viewport ASCII cosmic veil (visible quiet dot/colon stardust texture)
-    const driftCol = t * 0.45 - pNormX * 2.2;
-    const driftRow = -t * 0.25 - pNormY * 1.6;
+    const driftCol = t * 0.45 - pNormX * 2.2 + sim.tiltX * 4.2;
+    const driftRow = -t * 0.25 - pNormY * 1.6 + sim.tiltY * 2.8;
     for (let row = 0; row < rows; row++) {
       const rowOffset = row * cols;
       const yWave = (row + driftRow) * 0.14;
@@ -164,12 +164,16 @@ function rasterizeBackground(
       }
     }
 
-    // 2. Parallax twinkling foreground ASCII stars/motas on top of the veil
+    // 2. Multi-depth parallax twinkling ASCII stars/motas on top of the veil
     const stars = sim.stars;
+    const w = Math.max(1, sim.width);
+    const hPx = Math.max(1, sim.height);
     for (let i = 0; i < stars.length; i++) {
       const s = stars[i];
-      const px = s.nx * sim.width - pNormX * s.depth * 24;
-      const py = s.ny * sim.height - pNormY * s.depth * 18;
+      const rawPx = s.nx * w - (pNormX * 24 + sim.tiltX * 32) * s.depth;
+      const rawPy = s.ny * hPx - (pNormY * 18 + sim.tiltY * 22) * s.depth;
+      const px = ((rawPx % w) + w) % w;
+      const py = ((rawPy % hPx) + hPx) % hPx;
       const col = Math.floor(px * invCellW);
       const row = Math.floor(py * invCellH);
       if (col < 0 || col >= cols || row < 0 || row >= rows) continue;

@@ -4,41 +4,48 @@ import { MAX_BEES } from '../src/engine/bees';
 import { GLYPH_CHARS } from '../src/engine/palette';
 import { createGridBuffer } from '../src/engine/rasterizer';
 
-describe('RoseBeesSimulation & 3D ASCII bees', () => {
-  it('keeps at most 3 bees and waits until a few seconds after the rose blooms before arriving', () => {
+describe('RoseBeesSimulation & 3D ASCII honeybee', () => {
+  it('keeps a single bee that waits until after the rose blooms and leaves a short trail in flight', () => {
     const engine = new AuroraRoseEngine(2026);
     expect(engine.bees.bees.length).toBe(MAX_BEES);
-    expect(MAX_BEES).toBe(3);
+    expect(MAX_BEES).toBe(1);
 
-    // During initial aurora + rose reveal (0..6.0s), bees remain waiting off-stage
+    // During initial aurora + rose reveal (0..6.0s), the bee remains waiting off-stage
     let t = 0;
     const dt = 1 / 60;
     while (t < 6.0) {
       t += dt;
       engine.stepBees(dt, t);
     }
-    expect(engine.bees.bees.every((b) => b.state === 'waiting')).toBe(true);
+    expect(engine.bees.bees[0].state).toBe('waiting');
 
-    // After staggered delays (by t = 13s), all 3 bees have arrived and are visiting the rose
-    while (t < 13.0) {
+    // Shortly after spawn (t = 7.4s), the bee is actively flying toward the rose with a short trail
+    while (t < 7.4) {
       t += dt;
       engine.stepBees(dt, t);
     }
-    expect(engine.bees.bees.every((b) => b.visible && b.state !== 'waiting')).toBe(true);
-    for (const bee of engine.bees.bees) {
-      const distToRoseCenter = Math.hypot(bee.x, bee.y - 1.15, bee.z);
-      expect(distToRoseCenter).toBeLessThan(1.3);
+    const bee = engine.bees.bees[0];
+    expect(bee.visible).toBe(true);
+    expect(bee.state).toBe('approaching');
+    expect(engine.bees.pollen.length).toBeGreaterThanOrEqual(4);
+    expect(engine.bees.pollen.length).toBeLessThanOrEqual(32);
+
+    // By t = 11.5s, the bee has arrived and is visiting the rose blossom closely
+    while (t < 11.5) {
+      t += dt;
+      engine.stepBees(dt, t);
     }
+    const distToRoseCenter = Math.hypot(bee.x, bee.y - 1.15, bee.z);
+    expect(distToRoseCenter).toBeLessThan(1.3);
   });
 
-  it('gently detaches a bee when touched and immediately returns it to the rose', () => {
+  it('gently detaches the bee when touched and immediately returns it to the rose', () => {
     const engine = new AuroraRoseEngine(2026);
     const grid = createGridBuffer(80, 84, 4.6, 9.6);
 
-    // Advance until all 3 bees are actively visiting the rose
     let t = 0;
     const dt = 1 / 60;
-    while (t < 13.0) {
+    while (t < 11.5) {
       t += dt;
       engine.stepBees(dt, t);
     }
@@ -49,7 +56,6 @@ describe('RoseBeesSimulation & 3D ASCII bees', () => {
     const startY = target.y;
     const startZ = target.z;
 
-    // Touch directly on bee 0's projected screen coordinates
     const startled = engine.tryStartleBeeAt(target.screenX, target.screenY, t);
     expect(startled?.id).toBe(target.id);
     expect(target.state).toBe('startled');
@@ -81,13 +87,13 @@ describe('RoseBeesSimulation & 3D ASCII bees', () => {
     expect(distToTargetPetal).toBeLessThan(0.35);
   });
 
-  it('rasterizes vibrant golden honeybees with valid ASCII glyphs into the shared GridBuffer', () => {
+  it('rasterizes the delicate golden 3D honeybee with valid ASCII glyphs into the shared GridBuffer', () => {
     const engine = new AuroraRoseEngine(2026);
     const grid = createGridBuffer(80, 84, 4.6, 9.6);
 
     let t = 0;
     const dt = 1 / 60;
-    while (t < 13.5) {
+    while (t < 11.5) {
       t += dt;
       engine.stepBees(dt, t);
     }
@@ -100,11 +106,60 @@ describe('RoseBeesSimulation & 3D ASCII bees', () => {
       const r = grid.rgba[o];
       const g = grid.rgba[o + 1];
       const b = grid.rgba[o + 2];
-      // Vivid honey-gold / amber bee stripe cells
       if (r > 215 && g > 135 && b < 80) {
         goldenBeeCells++;
       }
     }
-    expect(goldenBeeCells).toBeGreaterThanOrEqual(14);
+    expect(goldenBeeCells).toBeGreaterThanOrEqual(6);
+  });
+
+  it('folds wings smoothly when perched, spreads them instantly when startled, and reacts to 3D lighting', () => {
+    const engine = new AuroraRoseEngine(2026);
+
+    let t = 0;
+    const dt = 1 / 60;
+    while (t < 11.5) {
+      t += dt;
+      engine.stepBees(dt, t);
+    }
+
+    const bee = engine.bees.bees[0];
+    // Advance briefly if needed until the bee settles onto a petal perch
+    while (bee.state !== 'perched' && t < 16) {
+      t += dt;
+      engine.stepBees(dt, t);
+    }
+    expect(bee.state).toBe('perched');
+    for (let i = 0; i < 45; i++) {
+      t += dt;
+      engine.stepBees(dt, t);
+    }
+    expect(bee.wingFold).toBeGreaterThan(0.75);
+
+    // Startling the perched bee immediately snaps wings open into active flight
+    engine.bees.startleBee(bee, t);
+    expect(bee.state).toBe('startled');
+    expect(bee.wingFold).toBeLessThan(0.1);
+
+    // Verify 3D bee shading responds dynamically to gyroscope light direction
+    const leftGrid = createGridBuffer(80, 84, 4.6, 9.6);
+    const rightGrid = createGridBuffer(80, 84, 4.6, 9.6);
+    engine.rasterize(leftGrid, { time: t, yaw: 0, pitch: 0, reveal: 1, gyroX: -1, gyroY: 0.2 });
+    engine.rasterize(rightGrid, { time: t, yaw: 0, pitch: 0, reveal: 1, gyroX: 1, gyroY: -0.2 });
+
+    const cx = Math.round(bee.screenX / leftGrid.cellW);
+    const cy = Math.round(bee.screenY / leftGrid.cellH);
+    let litDiffCells = 0;
+    for (let r = Math.max(0, cy - 6); r <= Math.min(leftGrid.rows - 1, cy + 6); r++) {
+      for (let c = Math.max(0, cx - 8); c <= Math.min(leftGrid.cols - 1, cx + 8); c++) {
+        const o = (r * leftGrid.cols + c) * 4;
+        const diff =
+          Math.abs(leftGrid.rgba[o] - rightGrid.rgba[o]) +
+          Math.abs(leftGrid.rgba[o + 1] - rightGrid.rgba[o + 1]) +
+          Math.abs(leftGrid.rgba[o + 2] - rightGrid.rgba[o + 2]);
+        if (diff > 18) litDiffCells++;
+      }
+    }
+    expect(litDiffCells).toBeGreaterThan(5);
   });
 });

@@ -103,4 +103,53 @@ describe('AuroraRose 3D engine', () => {
     }
     expect(changedRgbCells).toBeGreaterThan(200);
   });
+
+  it('applies multi-plane holographic parallax: rose shifts opposite to aurora sky on gyroscope tilt', () => {
+    const engine = new AuroraRoseEngine(2026);
+    const leftGrid = createGridBuffer(72, 80, 5.7, 10.6);
+    const rightGrid = createGridBuffer(72, 80, 5.7, 10.6);
+
+    // Keep yaw/pitch fixed so we isolate pure off-axis gyroscope parallax
+    engine.rasterize(leftGrid, { time: 6.0, yaw: 0, pitch: 0, reveal: 1, gyroX: -1.0, gyroY: -0.6 });
+    engine.rasterize(rightGrid, { time: 6.0, yaw: 0, pitch: 0, reveal: 1, gyroX: 1.0, gyroY: 0.6 });
+
+    const measureRoseCentroid = (g: typeof leftGrid) => {
+      let sumX = 0;
+      let sumY = 0;
+      let count = 0;
+      for (let r = 0; r < g.rows; r++) {
+        for (let c = 0; c < g.cols; c++) {
+          const idx = r * g.cols + c;
+          if (g.glyphIdx[idx] === GLYPH.SPACE) continue;
+          const o = idx * 4;
+          if (g.rgba[o] > 120 && g.rgba[o] > g.rgba[o + 1] + 45) {
+            sumX += c;
+            sumY += r;
+            count++;
+          }
+        }
+      }
+      return { x: sumX / Math.max(1, count), y: sumY / Math.max(1, count), count };
+    };
+
+    const leftRose = measureRoseCentroid(leftGrid);
+    const rightRose = measureRoseCentroid(rightGrid);
+    expect(leftRose.count).toBeGreaterThan(150);
+    expect(rightRose.count).toBeGreaterThan(150);
+    // Positive gyroX shifts the foreground 3D rose right (+X), positive gyroY shifts it slightly down (+Y)
+    expect(rightRose.x).toBeGreaterThan(leftRose.x + 3.5);
+    expect(rightRose.y).toBeGreaterThan(leftRose.y + 0.8);
+
+    // Meanwhile the pure aurora sky (reveal = 0) visibly shifts between negative & positive tilt
+    const skyLeft = createGridBuffer(72, 80, 5.7, 10.6);
+    const skyRight = createGridBuffer(72, 80, 5.7, 10.6);
+    engine.rasterize(skyLeft, { time: 2.0, yaw: 0, pitch: 0, reveal: 0, gyroX: -1.0, gyroY: -0.6 });
+    engine.rasterize(skyRight, { time: 2.0, yaw: 0, pitch: 0, reveal: 0, gyroX: 1.0, gyroY: 0.6 });
+
+    let changedSkyCells = 0;
+    for (let i = 0; i < skyLeft.cols * skyLeft.rows; i++) {
+      if (skyLeft.glyphIdx[i] !== skyRight.glyphIdx[i]) changedSkyCells++;
+    }
+    expect(changedSkyCells).toBeGreaterThan(450);
+  });
 });

@@ -48,13 +48,13 @@ const BASE_PROFILES: Record<Exclude<CrtMode, 'off'>, CrtShaderProfile> = {
     vibrance: 0.68,
     vignette: 0.3,
   },
-  /** Flat edge-to-edge fluorescent CRT phosphor (zero fisheye curvature, luminous hue-preserving bloom). */
+  /** Flat edge-to-edge fluorescent CRT phosphor (zero fisheye curvature, razor-sharp glyphs, silky luminous bloom). */
   fluorescent: {
     curvature: 0,
-    scanline: 0.25,
-    grille: 0.15,
-    chromaticPx: 1.05,
-    bloom: 1.34,
+    scanline: 0.24,
+    grille: 0.13,
+    chromaticPx: 0.22,
+    bloom: 1.28,
     vibrance: 0.74,
     vignette: 0.14,
   },

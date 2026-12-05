@@ -49,9 +49,19 @@ export class HapticsEngine {
     this.pulse(7);
   }
 
-  /** Delicate playful wing-flutter double-tap when gently startling a bee off the rose. */
+  /** Delicate playful wing-flutter double-tap when gently startling the bee off the rose. */
   beeFlutter(): void {
     this.pulse([7, 28, 10]);
+  }
+
+  /** Soft cascading shimmer pulse when the Morpho butterfly arrives over the rose. */
+  butterflyArrive(): void {
+    this.pulse([10, 48, 16, 58, 22]);
+  }
+
+  /** Weightless, airy triple-flutter pulse when touching the Morpho butterfly. */
+  butterflyFlutter(): void {
+    this.pulse([6, 36, 8, 42, 6]);
   }
 
   /** Gentle tactile bump when hitting the soft rotation limit (throttled). */

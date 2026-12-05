@@ -1,6 +1,6 @@
 import { MONO_FONT_FAMILY } from './glyphAtlas';
 import { BACKGROUND_HEX, GLYPH, GLYPH_CHARS } from './palette';
-import type { AsciiRenderer } from './renderer';
+import type { AsciiOverlayLayer, AsciiRenderer } from './renderer';
 import type { ActiveBackend, CrtRenderParams, GridBuffer } from './types';
 
 /**
@@ -47,19 +47,39 @@ export class Canvas2DAsciiRenderer implements AsciiRenderer {
     this.ctx.textBaseline = 'middle';
   }
 
-  render(grid: GridBuffer, _crt?: CrtRenderParams): void {
+  render(
+    grid: GridBuffer,
+    _crt?: CrtRenderParams,
+    overlays?: AsciiOverlayLayer | readonly AsciiOverlayLayer[]
+  ): void {
     const ctx = this.ctx;
-    const { cols, rows, cellW, cellH, glyphIdx, rgba } = grid;
-
     ctx.fillStyle = BACKGROUND_HEX;
     ctx.fillRect(0, 0, this.width, this.height);
+
+    ctx.font = `500 ${this.fontSize}px ${MONO_FONT_FAMILY}`;
+    this.drawGrid(grid, 0, 0);
+
+    if (overlays) {
+      const list: readonly AsciiOverlayLayer[] = Array.isArray(overlays) ? overlays : [overlays];
+      for (const layer of list) {
+        if (layer.grid.cols > 0 && layer.grid.rows > 0) {
+          ctx.font = `500 ${layer.fontSize}px ${MONO_FONT_FAMILY}`;
+          this.drawGrid(layer.grid, layer.offsetX ?? 0, layer.offsetY ?? 0);
+        }
+      }
+    }
+  }
+
+  private drawGrid(grid: GridBuffer, offsetX: number, offsetY: number): void {
+    const ctx = this.ctx;
+    const { cols, rows, cellW, cellH, glyphIdx, rgba } = grid;
 
     let lastColorKey = -1;
     const halfW = cellW * 0.5;
     const halfH = cellH * 0.52;
 
     for (let row = 0; row < rows; row++) {
-      const py = row * cellH + halfH;
+      const py = offsetY + row * cellH + halfH;
       const rowOffset = row * cols;
 
       for (let col = 0; col < cols; col++) {
@@ -71,7 +91,6 @@ export class Canvas2DAsciiRenderer implements AsciiRenderer {
         const aByte = rgba[off + 3];
         if (aByte < 4) continue;
 
-        // Quantize color to 5-bit RGB + 5-bit alpha to cut redundant CSS fillStyle updates
         const rq = rgba[off] & 0xf8;
         const gq = rgba[off + 1] & 0xf8;
         const bq = rgba[off + 2] & 0xf8;
@@ -83,7 +102,7 @@ export class Canvas2DAsciiRenderer implements AsciiRenderer {
           ctx.fillStyle = `rgba(${rq},${gq},${bq},${(aq / 255).toFixed(2)})`;
         }
 
-        ctx.fillText(GLYPH_CHARS[g], col * cellW + halfW, py);
+        ctx.fillText(GLYPH_CHARS[g], offsetX + col * cellW + halfW, py);
       }
     }
   }

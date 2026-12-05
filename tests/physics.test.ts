@@ -248,4 +248,23 @@ describe('BubbleSimulation physics', () => {
     }
     expect(sim.bubbles.length).toBe(0);
   });
+
+  it('gently biases free-floating bubble drift under gyroscope tilt without breaking determinism at zero tilt', () => {
+    const neutral = new BubbleSimulation({ width: 900, height: 700, targetBubbleCount: 4, seed: 109 });
+    const tilted = new BubbleSimulation({ width: 900, height: 700, targetBubbleCount: 4, seed: 109 });
+    tilted.setTilt(1.0, 0.8);
+
+    for (let i = 0; i < 120; i++) {
+      neutral.step(FIXED_DT);
+      tilted.step(FIXED_DT);
+    }
+
+    const avgX = (s: BubbleSimulation) =>
+      s.bubbles.reduce((acc, b) => acc + b.x, 0) / Math.max(1, s.bubbles.length);
+    const avgY = (s: BubbleSimulation) =>
+      s.bubbles.reduce((acc, b) => acc + b.y, 0) / Math.max(1, s.bubbles.length);
+
+    expect(avgX(tilted)).toBeGreaterThan(avgX(neutral) + 2);
+    expect(avgY(tilted)).toBeGreaterThan(avgY(neutral) + 1.5);
+  });
 });

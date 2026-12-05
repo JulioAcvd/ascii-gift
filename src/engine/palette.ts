@@ -33,7 +33,35 @@ export const GLYPH_CHARS = [
   '$',  // 28
   '"',  // 29
   '!',  // 30
+  'a',  // 31
+  'b',  // 32
+  'd',  // 33
+  'e',  // 34
+  'f',  // 35
+  'g',  // 36
+  'h',  // 37
+  'i',  // 38
+  'j',  // 39
+  'k',  // 40
+  'l',  // 41
+  'm',  // 42
+  'n',  // 43
+  'p',  // 44
+  'q',  // 45
+  'r',  // 46
+  's',  // 47
+  't',  // 48
+  'u',  // 49
+  'v',  // 50
+  'w',  // 51
+  'y',  // 52
+  'z',  // 53
+  'M',  // 54
 ] as const;
+
+export const CHAR_TO_GLYPH: Record<string, number> = Object.fromEntries(
+  GLYPH_CHARS.map((ch, idx) => [ch, idx])
+);
 
 export const GLYPH = {
   SPACE: 0,

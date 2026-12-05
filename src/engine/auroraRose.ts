@@ -1,6 +1,13 @@
-import { RoseBeesSimulation, type Bee } from './bees';
+import { RoseBeesSimulation, type Bee, type BeeProjectionContext } from './bees';
+import { RoseButterflySimulation } from './butterfly';
 import { BACKGROUND_RGB, GLYPH, REALISTIC_RAMP } from './palette';
 import type { GridBuffer } from './types';
+
+export interface CritterTouchResult {
+  kind: 'bee' | 'butterfly';
+  /** True on the 3rd bee touch when the bee launches its graceful farewell spiral into the aurora. */
+  departed?: boolean;
+}
 
 export interface RoseRotationLimits {
   maxYaw: number;
@@ -687,6 +694,7 @@ export function createRoseMesh(): RoseMesh {
 export class AuroraRoseEngine {
   readonly mesh: RoseMesh;
   readonly bees: RoseBeesSimulation;
+  readonly butterfly: RoseButterflySimulation;
   private readonly stars: SkyStar[];
   private readonly sparkles: OrbitSparkle[];
 
@@ -699,10 +707,13 @@ export class AuroraRoseEngine {
   private rotNz: Float32Array;
 
   private zBuffer: Float32Array = new Float32Array(0);
+  private overlayZBuffer: Float32Array = new Float32Array(0);
+  private twilightShift = 0;
 
   constructor(seed = 2026) {
     this.mesh = createRoseMesh();
     this.bees = new RoseBeesSimulation(seed + 7016);
+    this.butterfly = new RoseButterflySimulation(seed + 5173);
     const n = this.mesh.vertexCount;
     this.projX = new Float32Array(n);
     this.projY = new Float32Array(n);
@@ -741,31 +752,63 @@ export class AuroraRoseEngine {
   }
 
   /**
-   * Advances the 3 enchanting 3D honeybees visiting the rose.
+   * Advances both the HD 3D honeybee and the 3D Morpho Sapphire butterfly visiting the rose,
+   * plus the smooth twilight aurora shift once the honeybee departs.
    */
   stepBees(dt: number, elapsedSec: number): void {
     this.bees.step(dt, elapsedSec);
+    this.butterfly.step(dt, elapsedSec, this.bees.departTriggeredAt);
+
+    const targetShift = this.bees.departTriggeredAt !== null ? 1 : 0;
+    const safeDt = Math.min(0.05, Math.max(0.0005, dt));
+    this.twilightShift += (targetShift - this.twilightShift) * (1 - Math.exp(-0.45 * safeDt));
   }
 
   /**
-   * Checks if a touch/click at container CSS pixels hits a bee; if so, gently detaches it
-   * from the rose and schedules its immediate return.
+   * Checks if a touch/click hits the active bee (kept for compatibility).
    */
   tryStartleBeeAt(xPx: number, yPx: number, elapsedSec: number): Bee | null {
     return this.bees.tryStartleAt(xPx, yPx, elapsedSec);
   }
 
   /**
-   * Rasterizes both the living ASCII Aurora Borealis sky and the 3D sculptural Rose
-   * directly into the shared GridBuffer for WebGL2 + CRT rendering.
+   * Checks if a touch/click or brush hits either the Morpho butterfly or the honeybee.
    */
-  rasterize(grid: GridBuffer, params: AuroraRoseFrameParams): void {
+  tryTouchCritterAt(
+    xPx: number,
+    yPx: number,
+    elapsedSec: number,
+    beeHitRadiusPx = 56,
+    butterflyHitRadiusPx = 66
+  ): CritterTouchResult | null {
+    const bf = this.butterfly.tryStartleAt(xPx, yPx, elapsedSec, butterflyHitRadiusPx);
+    if (bf) {
+      return { kind: 'butterfly' };
+    }
+    const bee = this.bees.tryStartleAt(xPx, yPx, elapsedSec, beeHitRadiusPx);
+    if (bee) {
+      return { kind: 'bee', departed: bee.state === 'departing' };
+    }
+    return null;
+  }
+
+  /**
+   * Rasterizes the living ASCII Aurora Borealis sky and 3D sculptural Rose into `grid`.
+   * When `overlayGrid` (e.g. 4.2px micro-ASCII) is provided, the HD 3D honeybee and
+   * Morpho Sapphire butterfly are rendered at high micro-ASCII density into `overlayGrid`
+   * using the rose's exact 3D camera & Z-buffer; otherwise they render directly into `grid`.
+   */
+  rasterize(grid: GridBuffer, params: AuroraRoseFrameParams, overlayGrid?: GridBuffer): void {
     const { cols, rows, glyphIdx, rgba } = grid;
     const totalCells = cols * rows;
     if (this.zBuffer.length !== totalCells) {
       this.zBuffer = new Float32Array(totalCells);
     }
     this.zBuffer.fill(-1e9);
+
+    if (overlayGrid) {
+      overlayGrid.glyphIdx.fill(GLYPH.SPACE);
+    }
 
     const {
       time,
@@ -779,10 +822,10 @@ export class AuroraRoseEngine {
       pointerLightStrength = 0,
     } = params;
 
-    // 1. Deep night sky base + Aurora Borealis curtains + twinkling stars
-    this.renderAuroraSky(grid, time, yaw + gyroX * 0.28, pitch + gyroY * 0.18, reveal);
+    // 1. Deep night sky base + multi-plane parallax Aurora Borealis curtains + twinkling stars
+    this.renderAuroraSky(grid, time, yaw, pitch, reveal, gyroX, gyroY);
 
-    // 2. 3D Rose + orbiting magical sparkles (Z-buffered cleanly over the aurora)
+    // 2. 3D Rose + orbiting magical sparkles + HD 3D bee & Morpho butterfly
     if (reveal > 0.005) {
       this.renderRose3D(
         grid,
@@ -794,7 +837,8 @@ export class AuroraRoseEngine {
         gyroY,
         pointerLightX,
         pointerLightY,
-        pointerLightStrength
+        pointerLightStrength,
+        overlayGrid
       );
     }
 
@@ -814,13 +858,26 @@ export class AuroraRoseEngine {
     time: number,
     yaw: number,
     pitch: number,
-    reveal: number
+    reveal: number,
+    gyroX = 0,
+    gyroY = 0
   ): void {
     const { cols, rows, glyphIdx, rgba } = grid;
     const auroraAwaken = smoothstep(0, 1.8, time);
     const crownLift = reveal * 0.2;
-    const parallaxX = yaw * 0.075;
-    const parallaxY = pitch * 0.04;
+    const clampedGyroX = clamp(gyroX, -1.35, 1.35);
+    const clampedGyroY = clamp(gyroY, -1.25, 1.25);
+
+    // Multi-plane holographic window parallax: deeper aurora curtains & distant stars
+    // glide further opposite to the rose's foreground shift when tilting the phone.
+    const pX = yaw * 0.52 + clampedGyroX * 0.72;
+    const pY = pitch * 0.48 + clampedGyroY * 0.62;
+    const px1 = pX * 0.145;
+    const py1 = pY * 0.072;
+    const px2 = pX * 0.215;
+    const py2 = pY * 0.105;
+    const px3 = pX * 0.085;
+    const py3 = pY * 0.042;
 
     const invCols = 1 / Math.max(1, cols - 1);
     const invRows = 1 / Math.max(1, rows - 1);
@@ -830,19 +887,24 @@ export class AuroraRoseEngine {
       const ny = r * invRows;
       const rowOff = r * cols;
       const lowerClearance = 1 - reveal * 0.78 * smoothstep(0.42, 0.7, ny);
+      const sy1 = ny + py1;
+      const sy2 = ny + py2;
+      const sy3 = ny + py3;
 
       for (let c = 0; c < cols; c++) {
         const nx = c * invCols;
-        const sx = nx + parallaxX;
-        const sy = ny + parallaxY;
+        const sx1 = nx + px1;
+        const sx2 = nx + px2;
+        const sx3 = nx + px3;
 
+        // Plane 2B — Midground primary aurora curtain
         const rib1 =
           0.54 -
           crownLift +
-          0.08 * Math.sin(sx * 4.4 + time * 0.36) +
-          0.042 * Math.cos(sx * 8.1 - time * 0.28) +
-          0.022 * Math.sin(sx * 13.0 + time * 0.52);
-        const dy1 = rib1 - sy;
+          0.08 * Math.sin(sx1 * 4.4 + time * 0.36) +
+          0.042 * Math.cos(sx1 * 8.1 - time * 0.28) +
+          0.022 * Math.sin(sx1 * 13.0 + time * 0.52);
+        const dy1 = rib1 - sy1;
         let band1 = 0;
         let h1 = 0;
         if (dy1 > -0.1 && dy1 < 0.46) {
@@ -851,18 +913,19 @@ export class AuroraRoseEngine {
             0.52 +
             0.48 *
               Math.sin(
-                sx * 24.0 + Math.sin(sx * 6.5 + time * 0.45) * 2.4 - time * 0.92 + dy1 * 3.5
+                sx1 * 24.0 + Math.sin(sx1 * 6.5 + time * 0.45) * 2.4 - time * 0.92 + dy1 * 3.5
               );
           band1 = env * rays;
           h1 = clamp(dy1 / 0.32, 0, 1);
         }
 
+        // Plane 2A — Distant upper aurora curtain (strongest parallax depth)
         const rib2 =
           0.4 -
           crownLift * 0.85 +
-          0.068 * Math.cos(sx * 5.2 - time * 0.27 + 1.4) +
-          0.036 * Math.sin(sx * 9.8 + time * 0.41);
-        const dy2 = rib2 - sy;
+          0.068 * Math.cos(sx2 * 5.2 - time * 0.27 + 1.4) +
+          0.036 * Math.sin(sx2 * 9.8 + time * 0.41);
+        const dy2 = rib2 - sy2;
         let band2 = 0;
         let h2 = 0;
         if (dy2 > -0.09 && dy2 < 0.4) {
@@ -871,23 +934,24 @@ export class AuroraRoseEngine {
             0.5 +
             0.5 *
               Math.cos(
-                sx * 19.5 - Math.sin(sx * 5.0 - time * 0.35) * 2.0 + time * 0.78 - dy2 * 2.8
+                sx2 * 19.5 - Math.sin(sx2 * 5.0 - time * 0.35) * 2.0 + time * 0.78 - dy2 * 2.8
               );
           band2 = env * rays * 0.78;
           h2 = clamp(0.2 + dy2 / 0.28, 0, 1);
         }
 
+        // Plane 2C — Lower closer aurora ribbon (gentler parallax depth)
         const rib3 =
           0.68 -
           crownLift * 1.1 +
-          0.06 * Math.sin(sx * 3.6 - time * 0.22 + 2.8) +
-          0.03 * Math.cos(sx * 7.4 + time * 0.33);
-        const dy3 = rib3 - sy;
+          0.06 * Math.sin(sx3 * 3.6 - time * 0.22 + 2.8) +
+          0.03 * Math.cos(sx3 * 7.4 + time * 0.33);
+        const dy3 = rib3 - sy3;
         let band3 = 0;
         let h3 = 0;
         if (dy3 > -0.08 && dy3 < 0.34) {
           const env = dy3 < 0 ? Math.exp(-(dy3 * dy3) / 0.0015) : Math.exp(-dy3 / 0.14);
-          const rays = 0.55 + 0.45 * Math.sin(sx * 16.0 + time * 0.65);
+          const rays = 0.55 + 0.45 * Math.sin(sx3 * 16.0 + time * 0.65);
           band3 = env * rays * (0.72 - reveal * 0.58);
           h3 = clamp(dy3 / 0.28, 0, 1);
         }
@@ -924,6 +988,17 @@ export class AuroraRoseEngine {
             ab = 252 - t * 50;
           }
 
+          // Subtle dreamy starlight-violet & warm gold shift as the Morpho Sapphire butterfly arrives!
+          if (this.twilightShift > 0.01) {
+            const tw = this.twilightShift * 0.52;
+            const twR = h < 0.45 ? 112 + h * 140 : 178 + (h - 0.45) * 115;
+            const twG = h < 0.45 ? 132 + h * 70 : 108 + (h - 0.45) * 135;
+            const twB = h < 0.65 ? 248 : 248 - (h - 0.65) * 240;
+            ar = ar * (1 - tw) + twR * tw;
+            ag = ag * (1 - tw) + twG * tw;
+            ab = ab * (1 - tw) + twB * tw;
+          }
+
           const boost = 0.22 + normI * 0.82;
           const outR = Math.min(255, Math.round(BACKGROUND_RGB[0] + ar * boost));
           const outG = Math.min(255, Math.round(BACKGROUND_RGB[1] + ag * boost));
@@ -946,10 +1021,14 @@ export class AuroraRoseEngine {
       }
     }
 
+    const starBaseShiftX = yaw * 0.048 + clampedGyroX * 0.135;
+    const starBaseShiftY = pitch * 0.028 + clampedGyroY * 0.082;
     for (let i = 0; i < this.stars.length; i++) {
       const st = this.stars[i];
-      const sx = ((st.nx - yaw * 0.04 * st.depth) % 1 + 1) % 1;
-      const sy = ((st.ny - pitch * 0.025 * st.depth) % 1 + 1) % 1;
+      // Distant faint stars glide further behind the window than brighter closer stars
+      const farFactor = 1.25 - 0.65 * st.depth;
+      const sx = ((st.nx - starBaseShiftX * farFactor) % 1 + 1) % 1;
+      const sy = ((st.ny - starBaseShiftY * farFactor) % 1 + 1) % 1;
       const col = Math.floor(sx * (cols - 1));
       const row = Math.floor(sy * (rows - 1));
       if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
@@ -980,7 +1059,8 @@ export class AuroraRoseEngine {
     gyroY: number,
     pointerLightX: number,
     pointerLightY: number,
-    pointerLightStrength: number
+    pointerLightStrength: number,
+    overlayGrid?: GridBuffer
   ): void {
     const { cols, rows, cellW, cellH, glyphIdx, rgba } = grid;
     const widthPx = cols * cellW;
@@ -1021,8 +1101,14 @@ export class AuroraRoseEngine {
         minDimPx * (isPortrait ? 1.88 : 1.52)
       ) * scaleAnim;
 
-    const centerX = widthPx * 0.5;
-    const centerY = heightPx * (isPortrait ? 0.44 : 0.46);
+    const clampedGyroX = clamp(gyroX, -1.35, 1.35);
+    const clampedGyroY = clamp(gyroY, -1.25, 1.25);
+    // Plane 3 (Hero subject): off-axis holographic window translation opposite to the sky/aurora
+    // so tilting the phone makes the 3D rose, honeybee & Morpho butterfly visibly float forward!
+    const roseParallaxX = clampedGyroX * Math.min(20, widthPx * 0.048);
+    const roseParallaxY = clampedGyroY * Math.min(12, heightPx * 0.015);
+    const centerX = widthPx * 0.5 + roseParallaxX;
+    const centerY = heightPx * (isPortrait ? 0.44 : 0.46) + roseParallaxY;
 
     const { positions, normals, uCoord, vCoord, layer, materials, indices, vertexCount, triangleCount } =
       this.mesh;
@@ -1399,8 +1485,12 @@ export class AuroraRoseEngine {
         const z2 = sy * sinP + z1 * cosP;
 
         const invZ = 1 / Math.max(0.9, cameraDist - z2);
-        const col = Math.floor((centerX + x1 * fovScale * invZ) / cellW);
-        const row = Math.floor((centerY - y2 * fovScale * invZ) / cellH);
+        // Plane 4: sparkles orbiting in front of the rose (z2 > 0) get subtle extra foreground parallax
+        const fgDepth = Math.max(0, z2);
+        const spParallaxX = clampedGyroX * fgDepth * 8.5;
+        const spParallaxY = clampedGyroY * fgDepth * 5.0;
+        const col = Math.floor((centerX + x1 * fovScale * invZ + spParallaxX) / cellW);
+        const row = Math.floor((centerY - y2 * fovScale * invZ + spParallaxY) / cellH);
 
         if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
         const cellIdx = row * cols + col;
@@ -1431,8 +1521,8 @@ export class AuroraRoseEngine {
       }
     }
 
-    // 4. Enchanting 3D honeybees visiting & perching on the rose (shared 3D projection + Z-buffer)
-    this.bees.rasterize(grid, this.zBuffer, {
+    // 4. HD 3D Honeybee & 3D Morpho Sapphire Butterfly (shared 3D camera, Z-buffer & 3-source lighting)
+    const critterProj: BeeProjectionContext = {
       cosY,
       sinY,
       cosP,
@@ -1442,6 +1532,72 @@ export class AuroraRoseEngine {
       fovScale,
       centerX,
       centerY,
-    });
+      time,
+      keyLx,
+      keyLy,
+      keyLz,
+      hx,
+      hy,
+      hz,
+      aurLx,
+      aurLy,
+      aurLz,
+      ahx,
+      ahy,
+      ahz,
+      ptrLx,
+      ptrLy,
+      ptrLz,
+      phx,
+      phy,
+      phz,
+      pointerLightStrength,
+      auroraPhase,
+    };
+
+    if (overlayGrid) {
+      const oCols = overlayGrid.cols;
+      const oRows = overlayGrid.rows;
+      const oTotal = oCols * oRows;
+      if (this.overlayZBuffer.length !== oTotal) {
+        this.overlayZBuffer = new Float32Array(oTotal);
+      }
+
+      // Map coarse rose Z-buffer into the fine micro-ASCII overlay Z-buffer for exact 3D depth occlusion
+      const scaleX = overlayGrid.cellW / cellW;
+      const scaleY = overlayGrid.cellH / cellH;
+      for (let r = 0; r < oRows; r++) {
+        const srcR = Math.min(rows - 1, Math.floor((r + 0.5) * scaleY));
+        const srcRowOff = srcR * cols;
+        const dstRowOff = r * oCols;
+        for (let c = 0; c < oCols; c++) {
+          const srcC = Math.min(cols - 1, Math.floor((c + 0.5) * scaleX));
+          this.overlayZBuffer[dstRowOff + c] = this.zBuffer[srcRowOff + srcC];
+        }
+      }
+
+      this.bees.rasterize(overlayGrid, this.overlayZBuffer, critterProj, true);
+      this.butterfly.rasterize(overlayGrid, this.overlayZBuffer, critterProj);
+
+      // Clear underlying coarse rose characters strictly behind opaque micro-ASCII insect body/wing cells
+      // so the rose never bleeds through dark chitin stripes or velvet sapphire wing borders!
+      const oGlyphs = overlayGrid.glyphIdx;
+      const oRgba = overlayGrid.rgba;
+      for (let r = 0; r < oRows; r++) {
+        const srcR = Math.min(rows - 1, Math.floor((r + 0.5) * scaleY));
+        const srcRowOff = srcR * cols;
+        const dstRowOff = r * oCols;
+        for (let c = 0; c < oCols; c++) {
+          const oIdx = dstRowOff + c;
+          if (oGlyphs[oIdx] !== GLYPH.SPACE && oRgba[oIdx * 4 + 3] === 255) {
+            const srcC = Math.min(cols - 1, Math.floor((c + 0.5) * scaleX));
+            glyphIdx[srcRowOff + srcC] = GLYPH.SPACE;
+          }
+        }
+      }
+    } else {
+      this.bees.rasterize(grid, this.zBuffer, critterProj, false);
+      this.butterfly.rasterize(grid, this.zBuffer, critterProj);
+    }
   }
 }
