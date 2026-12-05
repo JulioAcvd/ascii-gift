@@ -207,6 +207,25 @@ export class GiftAudio {
     this.triggerCrystalBell(ctx, now, freq, amp, 1.35);
   }
 
+  /**
+   * Playful, delicate fairy-chime flutter when gently touching one of the bees on the rose.
+   */
+  playBeeFlutter(): void {
+    if (this.muted || typeof window === 'undefined') return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    if (ctx.state === 'suspended') void ctx.resume();
+
+    const now = ctx.currentTime;
+    // Two tiny ascending crystalline fairy notes + a whisper-soft airy lift
+    const baseIdx = Math.floor(Math.random() * (SHIMMER_NOTES_HZ.length - 1));
+    const f1 = SHIMMER_NOTES_HZ[baseIdx];
+    const f2 = SHIMMER_NOTES_HZ[baseIdx + 1];
+    this.triggerCrystalBell(ctx, now, f1, 0.026, 0.85);
+    this.triggerCrystalBell(ctx, now + 0.065, f2, 0.022, 1.05);
+    this.triggerAuroraBreath(ctx, now, 0.24, 0.018);
+  }
+
   dispose(): void {
     if (this.ctx) {
       void this.ctx.close();

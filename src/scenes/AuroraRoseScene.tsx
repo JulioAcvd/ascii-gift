@@ -56,6 +56,8 @@ export function AuroraRoseScene({
 }: AuroraRoseSceneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<AuroraRoseEngine | null>(null);
+  const elapsedRef = useRef(0);
 
   const [activeBackend, setActiveBackend] = useState<ActiveBackend>('webgl2');
   const [roseReady, setRoseReady] = useState(false);
@@ -97,6 +99,8 @@ export function AuroraRoseScene({
     }
 
     const engine = new AuroraRoseEngine(2026);
+    engineRef.current = engine;
+    elapsedRef.current = 0;
     let width = Math.max(240, container.clientWidth || window.innerWidth);
     let height = Math.max(240, container.clientHeight || window.innerHeight);
 
@@ -160,6 +164,7 @@ export function AuroraRoseScene({
       lastNow = now;
       const dt = Math.min(0.05, Math.max(0.0005, rawDtMs / 1000));
       elapsed += dt;
+      elapsedRef.current = elapsed;
 
       if (rawDtMs > 1 && rawDtMs < 100) {
         avgIntervalMs = avgIntervalMs * 0.92 + rawDtMs * 0.08;
@@ -179,6 +184,9 @@ export function AuroraRoseScene({
         roseReadyNotified = true;
         setRoseReady(true);
       }
+
+      // Advance the 3 enchanting 3D honeybees visiting the rose
+      engine.stepBees(dt, elapsed);
 
       // Sample phone gyroscope tilt for reactive 3D light + gentle physical parallax
       const tilt = gyro ? gyro.sample(dt) : { x: 0, y: 0, active: false };
@@ -259,6 +267,7 @@ export function AuroraRoseScene({
       window.cancelAnimationFrame(rafId);
       resizeObserver.disconnect();
       renderer.dispose();
+      engineRef.current = null;
     };
   }, [audio, crtIntensity, crtMode, gyro, haptics]);
 
@@ -290,7 +299,16 @@ export function AuroraRoseScene({
       // Ignore unsupported capture
     }
 
-    if (roseReady) {
+    // Check if the user touched one of the 3 bees -> gentle detach + playful return!
+    const rect = containerRef.current?.getBoundingClientRect();
+    const localX = rect ? e.clientX - rect.left : e.clientX;
+    const localY = rect ? e.clientY - rect.top : e.clientY;
+    const startledBee = engineRef.current?.tryStartleBeeAt(localX, localY, elapsedRef.current);
+
+    if (startledBee) {
+      audio.playBeeFlutter();
+      haptics.beeFlutter();
+    } else if (roseReady) {
       haptics.softTouch();
     }
   };
@@ -308,6 +326,18 @@ export function AuroraRoseScene({
     st.lastX = e.clientX;
     st.lastY = e.clientY;
     updatePointerLight(e.clientX, e.clientY);
+
+    // Brushing directly over a perched bee while dragging also playfully lifts it off the rose!
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (rect && engineRef.current) {
+      const localX = e.clientX - rect.left;
+      const localY = e.clientY - rect.top;
+      const brushed = engineRef.current.bees.tryStartleAt(localX, localY, elapsedRef.current, 26);
+      if (brushed && brushed.stateTime === 0) {
+        audio.playBeeFlutter();
+        haptics.beeFlutter();
+      }
+    }
 
     const moveDist = Math.hypot(dx, dy);
 

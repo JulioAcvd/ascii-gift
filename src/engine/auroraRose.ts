@@ -1,3 +1,4 @@
+import { RoseBeesSimulation, type Bee } from './bees';
 import { BACKGROUND_RGB, GLYPH, REALISTIC_RAMP } from './palette';
 import type { GridBuffer } from './types';
 
@@ -685,6 +686,7 @@ export function createRoseMesh(): RoseMesh {
  */
 export class AuroraRoseEngine {
   readonly mesh: RoseMesh;
+  readonly bees: RoseBeesSimulation;
   private readonly stars: SkyStar[];
   private readonly sparkles: OrbitSparkle[];
 
@@ -700,6 +702,7 @@ export class AuroraRoseEngine {
 
   constructor(seed = 2026) {
     this.mesh = createRoseMesh();
+    this.bees = new RoseBeesSimulation(seed + 7016);
     const n = this.mesh.vertexCount;
     this.projX = new Float32Array(n);
     this.projY = new Float32Array(n);
@@ -735,6 +738,21 @@ export class AuroraRoseEngine {
         tint: i % 3,
       });
     }
+  }
+
+  /**
+   * Advances the 3 enchanting 3D honeybees visiting the rose.
+   */
+  stepBees(dt: number, elapsedSec: number): void {
+    this.bees.step(dt, elapsedSec);
+  }
+
+  /**
+   * Checks if a touch/click at container CSS pixels hits a bee; if so, gently detaches it
+   * from the rose and schedules its immediate return.
+   */
+  tryStartleBeeAt(xPx: number, yPx: number, elapsedSec: number): Bee | null {
+    return this.bees.tryStartleAt(xPx, yPx, elapsedSec);
   }
 
   /**
@@ -1412,5 +1430,18 @@ export class AuroraRoseEngine {
         rgba[o + 3] = 255;
       }
     }
+
+    // 4. Enchanting 3D honeybees visiting & perching on the rose (shared 3D projection + Z-buffer)
+    this.bees.rasterize(grid, this.zBuffer, {
+      cosY,
+      sinY,
+      cosP,
+      sinP,
+      floatY,
+      cameraDist,
+      fovScale,
+      centerX,
+      centerY,
+    });
   }
 }

@@ -49,6 +49,11 @@ export class HapticsEngine {
     this.pulse(7);
   }
 
+  /** Delicate playful wing-flutter double-tap when gently startling a bee off the rose. */
+  beeFlutter(): void {
+    this.pulse([7, 28, 10]);
+  }
+
   /** Gentle tactile bump when hitting the soft rotation limit (throttled). */
   rotationBoundary(): void {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
