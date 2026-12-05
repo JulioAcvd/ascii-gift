@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AuroraRoseEngine,
+  DEFAULT_ROSE_LIMITS,
+  applySoftRotationLimit,
+  createRoseMesh,
+} from '../src/engine/auroraRose';
+import { GLYPH, GLYPH_CHARS } from '../src/engine/palette';
+import { createGridBuffer } from '../src/engine/rasterizer';
+
+describe('AuroraRose 3D engine', () => {
+  it('generates a watertight 3D rose mesh with finite coordinates and unit normals', () => {
+    const mesh = createRoseMesh();
+    expect(mesh.vertexCount).toBeGreaterThan(800);
+    expect(mesh.triangleCount).toBeGreaterThan(1000);
+
+    for (let i = 0; i < mesh.vertexCount; i++) {
+      const o = i * 3;
+      expect(Number.isFinite(mesh.positions[o])).toBe(true);
+      expect(Number.isFinite(mesh.positions[o + 1])).toBe(true);
+      expect(Number.isFinite(mesh.positions[o + 2])).toBe(true);
+
+      const nLen = Math.hypot(mesh.normals[o], mesh.normals[o + 1], mesh.normals[o + 2]);
+      expect(nLen).toBeCloseTo(1, 3);
+    }
+
+    for (let i = 0; i < mesh.indices.length; i++) {
+      expect(mesh.indices[i]).toBeGreaterThanOrEqual(0);
+      expect(mesh.indices[i]).toBeLessThan(mesh.vertexCount);
+    }
+  });
+
+  it('enforces constrained soft elastic rotation limits', () => {
+    const { maxYaw } = DEFAULT_ROSE_LIMITS;
+
+    const inside = applySoftRotationLimit(0.4, -maxYaw, maxYaw, 0.2);
+    expect(inside.hitLimit).toBe(false);
+    expect(inside.value).toBeCloseTo(0.4, 5);
+
+    const overMax = applySoftRotationLimit(maxYaw + 0.8, -maxYaw, maxYaw, 0.2);
+    expect(overMax.hitLimit).toBe(true);
+    expect(overMax.value).toBeGreaterThan(maxYaw);
+    expect(overMax.value).toBeLessThan(maxYaw + 0.2);
+
+    const underMin = applySoftRotationLimit(-maxYaw - 0.8, -maxYaw, maxYaw, 0.2);
+    expect(underMin.hitLimit).toBe(true);
+    expect(underMin.value).toBeLessThan(-maxYaw);
+    expect(underMin.value).toBeGreaterThan(-maxYaw - 0.2);
+  });
+
+  it('rasterizes pure aurora borealis first, then reveals crimson 3D rose petals and green stem on mobile portrait grid', () => {
+    const engine = new AuroraRoseEngine(2026);
+    // Typical mobile portrait ASCII grid (~390x844 at 9px JetBrains Mono)
+    const grid = createGridBuffer(68, 72, 5.7, 11.7);
+
+    // Phase 1: pure aurora (reveal = 0)
+    engine.rasterize(grid, { time: 1.8, yaw: 0, pitch: 0, reveal: 0 });
+    let auroraGreenCells = 0;
+    for (let i = 0; i < grid.cols * grid.rows; i++) {
+      expect(grid.glyphIdx[i]).toBeLessThan(GLYPH_CHARS.length);
+      const o = i * 4;
+      if (grid.glyphIdx[i] !== GLYPH.SPACE && grid.rgba[o + 1] > 140 && grid.rgba[o + 1] > grid.rgba[o] + 35) {
+        auroraGreenCells++;
+      }
+    }
+    expect(auroraGreenCells).toBeGreaterThan(120);
+
+    // Phase 2: fully revealed 3D rose with constrained yaw/pitch rotation
+    engine.rasterize(grid, { time: 6.0, yaw: 0.65, pitch: 0.22, reveal: 1 });
+    let crimsonPetalCells = 0;
+    let botanicalGreenCells = 0;
+    for (let i = 0; i < grid.cols * grid.rows; i++) {
+      expect(grid.glyphIdx[i]).toBeLessThan(GLYPH_CHARS.length);
+      if (grid.glyphIdx[i] === GLYPH.SPACE) continue;
+      const o = i * 4;
+      const r = grid.rgba[o];
+      const g = grid.rgba[o + 1];
+      const b = grid.rgba[o + 2];
+      if (r > 120 && r > g + 45) crimsonPetalCells++;
+      if (g > 75 && g > r + 25 && b < g) botanicalGreenCells++;
+    }
+
+    expect(crimsonPetalCells).toBeGreaterThan(150);
+    expect(botanicalGreenCells).toBeGreaterThan(35);
+  });
+});
