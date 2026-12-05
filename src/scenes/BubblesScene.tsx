@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioToggle } from '../components/AudioToggle';
 import type { GiftAudio } from '../engine/giftAudio';
 import { measureCellMetrics } from '../engine/glyphAtlas';
+import type { GyroscopeEngine } from '../engine/gyroscope';
 import type { HapticsEngine } from '../engine/haptics';
 import { BubbleSimulation, FIXED_DT } from '../engine/physics';
 import { createGridBuffer, rasterizeScene } from '../engine/rasterizer';
@@ -14,10 +15,10 @@ export interface BubblesSceneProps {
   audio: GiftAudio;
   /** Shared mobile haptics helper. */
   haptics: HapticsEngine;
+  /** Shared phone gyroscope controller (unlocked on first touch for iOS/Android). */
+  gyro?: GyroscopeEngine;
   /** Number of bubbles to clear before advancing. Defaults to 10 on mobile, 14 on desktop. */
   bubbleCount?: number;
-  /** Subtle ASCII prompt displayed at the bottom. Pass "" to hide. */
-  hint?: string;
   /** Controlled mute state for audio. */
   muted?: boolean;
   /** Callback to toggle mute state. */
@@ -43,16 +44,16 @@ function getDefaultSettings(): RenderSettings {
     backgroundStyle: 'atmosphere',
     backgroundOpacity: 0.65,
     wobbleIntensity: 1.0,
-    crtMode: 'classic',
-    crtIntensity: isCompact ? 0.78 : 0.92,
+    crtMode: 'fluorescent',
+    crtIntensity: 1.05,
   };
 }
 
 export function BubblesScene({
   audio,
   haptics,
+  gyro,
   bubbleCount,
-  hint = 'revienta las burbujas',
   muted = false,
   onToggleMute,
   initialSettings,
@@ -68,6 +69,8 @@ export function BubblesScene({
   audioRef.current = audio;
   const hapticsRef = useRef(haptics);
   hapticsRef.current = haptics;
+  const gyroRef = useRef(gyro);
+  gyroRef.current = gyro;
   const onPopRef = useRef(onPop);
   onPopRef.current = onPop;
   const onAllPoppedRef = useRef(onAllPopped);
@@ -84,22 +87,13 @@ export function BubblesScene({
     };
   });
 
-  const totalBubbles = settings.targetBubbleCount;
-  const [remaining, setRemaining] = useState(totalBubbles);
   const [activeBackend, setActiveBackend] = useState<ActiveBackend>('webgl2');
-
-  const remainingRef = useRef(totalBubbles);
   const completedRef = useRef(false);
   const completeTimerRef = useRef<number | null>(null);
   const lastMoveTimeRef = useRef<number>(0);
 
   const checkCompletion = (sim: BubbleSimulation) => {
-    const nextRemaining = sim.bubbles.length;
-    if (nextRemaining !== remainingRef.current) {
-      remainingRef.current = nextRemaining;
-      setRemaining(nextRemaining);
-    }
-    if (nextRemaining === 0 && !completedRef.current) {
+    if (sim.bubbles.length === 0 && !completedRef.current) {
       completedRef.current = true;
       completeTimerRef.current = window.setTimeout(() => {
         completeTimerRef.current = null;
@@ -132,8 +126,6 @@ export function BubblesScene({
       allowSpawnOnEmpty: false,
     });
     simRef.current = sim;
-    remainingRef.current = sim.bubbles.length;
-    setRemaining(sim.bubbles.length);
     completedRef.current = false;
 
     let adaptiveBoost = 0;
@@ -302,6 +294,7 @@ export function BubblesScene({
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     audioRef.current.unlock();
+    gyroRef.current?.enableFromUserGesture();
 
     const sim = simRef.current;
     if (!sim) return;
@@ -327,7 +320,6 @@ export function BubblesScene({
     lastMoveTimeRef.current = 0;
   };
 
-  const poppedCount = Math.max(0, totalBubbles - remaining);
   const useCssCrtFallback = activeBackend === 'canvas2d' && settings.crtMode !== 'off';
   const crtCssClass = useCssCrtFallback ? `ascii-crt-fallback ascii-crt-${settings.crtMode}` : '';
 
@@ -352,19 +344,6 @@ export function BubblesScene({
       />
 
       {useCssCrtFallback && <div className="bubbles-crt-overlay" aria-hidden="true" />}
-
-      {hint !== '' && (
-        <div
-          className={`bubbles-scene-hint ${remaining === 0 ? 'is-cleared' : ''}`}
-          role="status"
-          aria-live="polite"
-        >
-          <span className="bubbles-hint-text">{hint}</span>
-          <span className="bubbles-hint-counter">
-            [{poppedCount}/{totalBubbles}]
-          </span>
-        </div>
-      )}
 
       {onToggleMute && (
         <div

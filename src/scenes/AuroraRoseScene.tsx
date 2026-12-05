@@ -8,6 +8,7 @@ import {
 } from '../engine/auroraRose';
 import type { GiftAudio } from '../engine/giftAudio';
 import { measureCellMetrics } from '../engine/glyphAtlas';
+import type { GyroscopeEngine } from '../engine/gyroscope';
 import type { HapticsEngine } from '../engine/haptics';
 import { createGridBuffer } from '../engine/rasterizer';
 import { createAsciiRenderer, type AsciiRenderer } from '../engine/renderer';
@@ -19,11 +20,13 @@ export interface AuroraRoseSceneProps {
   audio: GiftAudio;
   /** Shared mobile haptics helper. */
   haptics: HapticsEngine;
+  /** Shared phone gyroscope controller for live tilt-reactive 3D light & motion. */
+  gyro?: GyroscopeEngine;
   /** Controlled mute state. */
   muted: boolean;
   /** Callback to toggle mute state. */
   onToggleMute: () => void;
-  /** Optional CRT mode override (defaults to classic Retro TV). */
+  /** Optional CRT mode override (defaults to flat fluorescent CRT). */
   crtMode?: CrtMode;
   /** Optional custom rotation bounds. */
   limits?: RoseRotationLimits;
@@ -43,9 +46,10 @@ function clamp(v: number, min: number, max: number): number {
 export function AuroraRoseScene({
   audio,
   haptics,
+  gyro,
   muted,
   onToggleMute,
-  crtMode = 'classic',
+  crtMode = 'fluorescent',
   limits = DEFAULT_ROSE_LIMITS,
   caption = 'para ti',
   onReplay,
@@ -55,12 +59,10 @@ export function AuroraRoseScene({
 
   const [activeBackend, setActiveBackend] = useState<ActiveBackend>('webgl2');
   const [roseReady, setRoseReady] = useState(false);
-  const [hasInteracted, setHasInteracted] = useState(false);
 
-  const isCompact = typeof window !== 'undefined' && window.innerWidth < 640;
-  const crtIntensity = isCompact ? 0.78 : 0.92;
+  const crtIntensity = 1.05;
 
-  // Interactive 3D rotation state (kept in refs for 60-120fps zero-rerender dragging)
+  // Interactive 3D rotation + touch light state (refs for 60-120fps zero-rerender dragging)
   const rotRef = useRef({
     targetYaw: 0,
     targetPitch: 0,
@@ -73,7 +75,9 @@ export function AuroraRoseScene({
     lastX: 0,
     lastY: 0,
     lastMoveTime: 0,
-    totalDragPx: 0,
+    pointerLightX: 0,
+    pointerLightY: 0,
+    pointerLightStrength: 0,
   });
 
   const limitsRef = useRef(limits);
@@ -96,13 +100,14 @@ export function AuroraRoseScene({
     let width = Math.max(240, container.clientWidth || window.innerWidth);
     let height = Math.max(240, container.clientHeight || window.innerHeight);
 
-    const baseFont = width < 640 ? 9 : 11;
+    // Finer ASCII grid on mobile phones for intricate petals, crooked stem, thorns & multi-tone leaves
+    const baseFont = width < 640 ? 7.5 : 10;
     let adaptiveBoost = 0;
     let currentFont = baseFont;
-    let grid: GridBuffer = createGridBuffer(1, 1, 6, 12);
+    let grid: GridBuffer = createGridBuffer(1, 1, 5, 10);
 
     const rebuildGrid = (force = false) => {
-      const targetFont = Math.max(8, Math.min(20, baseFont + adaptiveBoost));
+      const targetFont = Math.max(7, Math.min(20, baseFont + adaptiveBoost));
       const metrics = measureCellMetrics(targetFont);
       const cols = Math.max(18, Math.ceil(width / metrics.cellW));
       const rows = Math.max(16, Math.ceil(height / metrics.cellH));
@@ -162,7 +167,6 @@ export function AuroraRoseScene({
 
       const workStart = performance.now();
 
-      // Choreography: pure aurora -> rose reveal audio/haptics -> interactive prompt
       const reveal = clamp((elapsed - REVEAL_START_SEC) / REVEAL_DURATION_SEC, 0, 1);
 
       if (!revealAudioPlayed && elapsed >= REVEAL_START_SEC + 0.1) {
@@ -176,12 +180,13 @@ export function AuroraRoseScene({
         setRoseReady(true);
       }
 
-      // Smooth constrained spring-inertia for 3D rotation
+      // Sample phone gyroscope tilt for reactive 3D light + gentle physical parallax
+      const tilt = gyro ? gyro.sample(dt) : { x: 0, y: 0, active: false };
+
       const st = rotRef.current;
       const lim = limitsRef.current;
 
       if (!st.dragging) {
-        // Apply gentle coasting inertia, then spring softly back inside hard limits
         st.targetYaw += st.velYaw * dt;
         st.targetPitch += st.velPitch * dt;
         const coastDecay = Math.exp(-6.5 * dt);
@@ -194,17 +199,35 @@ export function AuroraRoseScene({
         const springBack = 1 - Math.exp(-11 * dt);
         st.targetYaw += (clampedYaw - st.targetYaw) * springBack;
         st.targetPitch += (clampedPitch - st.targetPitch) * springBack;
+
+        // Smoothly fade interactive finger light out after release
+        st.pointerLightStrength *= Math.exp(-5.5 * dt);
+      } else {
+        st.pointerLightStrength += (1 - st.pointerLightStrength) * (1 - Math.exp(-10 * dt));
       }
 
       const smoothFollow = 1 - Math.exp(-12 * dt);
       st.yaw += (st.targetYaw - st.yaw) * smoothFollow;
       st.pitch += (st.targetPitch - st.pitch) * smoothFollow;
 
+      // Blend expressive gyroscope wrist tilt with finger-dragged rotation (still respecting soft limits!)
+      const combinedYaw = clamp(st.yaw + tilt.x * 0.42, -lim.maxYaw - 0.16, lim.maxYaw + 0.16);
+      const combinedPitch = clamp(
+        st.pitch + tilt.y * 0.22,
+        -lim.maxPitchDown - 0.12,
+        lim.maxPitchUp + 0.12
+      );
+
       engine.rasterize(grid, {
         time: elapsed,
-        yaw: st.yaw,
-        pitch: st.pitch,
+        yaw: combinedYaw,
+        pitch: combinedPitch,
         reveal,
+        gyroX: tilt.x,
+        gyroY: tilt.y,
+        pointerLightX: st.pointerLightX,
+        pointerLightY: st.pointerLightY,
+        pointerLightStrength: st.pointerLightStrength,
       });
 
       renderer.render(grid, {
@@ -237,11 +260,19 @@ export function AuroraRoseScene({
       resizeObserver.disconnect();
       renderer.dispose();
     };
-  }, [audio, crtIntensity, crtMode, haptics]);
+  }, [audio, crtIntensity, crtMode, gyro, haptics]);
+
+  const updatePointerLight = (clientX: number, clientY: number) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    rotRef.current.pointerLightX = clamp(((clientX - rect.left) / rect.width) * 2 - 1, -1, 1);
+    rotRef.current.pointerLightY = clamp(((clientY - rect.top) / rect.height) * 2 - 1, -1, 1);
+  };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     audio.unlock();
+    gyro?.enableFromUserGesture();
 
     const st = rotRef.current;
     st.dragging = true;
@@ -251,6 +282,7 @@ export function AuroraRoseScene({
     st.lastMoveTime = performance.now();
     st.velYaw = 0;
     st.velPitch = 0;
+    updatePointerLight(e.clientX, e.clientY);
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -275,14 +307,10 @@ export function AuroraRoseScene({
     const dy = e.clientY - st.lastY;
     st.lastX = e.clientX;
     st.lastY = e.clientY;
+    updatePointerLight(e.clientX, e.clientY);
 
     const moveDist = Math.hypot(dx, dy);
-    st.totalDragPx += moveDist;
-    if (!hasInteracted && st.totalDragPx > 28) {
-      setHasInteracted(true);
-    }
 
-    // Mobile thumb-tuned angular sensitivity
     const sensitivityX = 0.0082;
     const sensitivityY = 0.0062;
     const rawYaw = st.targetYaw + dx * sensitivityX;
@@ -351,13 +379,6 @@ export function AuroraRoseScene({
           {caption}
         </div>
       )}
-
-      <div
-        className={`aurora-rose-hint ${roseReady && !hasInteracted ? 'is-visible' : ''}`}
-        aria-hidden={!roseReady || hasInteracted}
-      >
-        <span>&lt;· desliza para girar ·&gt;</span>
-      </div>
 
       <div
         className="aurora-corner-hud"

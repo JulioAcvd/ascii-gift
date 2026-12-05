@@ -83,4 +83,24 @@ describe('AuroraRose 3D engine', () => {
     expect(crimsonPetalCells).toBeGreaterThan(150);
     expect(botanicalGreenCells).toBeGreaterThan(35);
   });
+
+  it('dynamically shifts 3D rose lighting in response to gyroscope tilt and touch light', () => {
+    const engine = new AuroraRoseEngine(2026);
+    const leftGrid = createGridBuffer(64, 68, 5.7, 11.7);
+    const rightGrid = createGridBuffer(64, 68, 5.7, 11.7);
+
+    engine.rasterize(leftGrid, { time: 5.5, yaw: 0, pitch: 0, reveal: 1, gyroX: -0.9, gyroY: 0.2 });
+    engine.rasterize(rightGrid, { time: 5.5, yaw: 0, pitch: 0, reveal: 1, gyroX: 0.9, gyroY: -0.2 });
+
+    let changedRgbCells = 0;
+    for (let i = 0; i < leftGrid.cols * leftGrid.rows; i++) {
+      const o = i * 4;
+      const diff =
+        Math.abs(leftGrid.rgba[o] - rightGrid.rgba[o]) +
+        Math.abs(leftGrid.rgba[o + 1] - rightGrid.rgba[o + 1]) +
+        Math.abs(leftGrid.rgba[o + 2] - rightGrid.rgba[o + 2]);
+      if (diff > 20) changedRgbCells++;
+    }
+    expect(changedRgbCells).toBeGreaterThan(200);
+  });
 });

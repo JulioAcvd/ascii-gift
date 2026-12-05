@@ -5,7 +5,7 @@ export type BubbleStyle = 'realistic' | 'classic' | 'crystalline' | 'dense' | 'o
 
 export type BackgroundStyle = 'atmosphere' | 'currents' | 'nebula' | 'grid' | 'mist' | 'none';
 
-export type CrtMode = 'off' | 'subtle' | 'classic' | 'arcade';
+export type CrtMode = 'off' | 'subtle' | 'classic' | 'arcade' | 'fluorescent';
 
 export interface CrtRenderParams {
   mode: CrtMode;

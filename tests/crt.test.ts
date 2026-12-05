@@ -33,4 +33,13 @@ describe('CRT retro TV profiles', () => {
     expect(high.scanline).toBeLessThanOrEqual(0.65);
     expect(high.vignette).toBeLessThanOrEqual(0.75);
   });
+
+  it('provides a flat, zero-curvature fluorescent CRT mode with high phosphor bloom and vibrance', () => {
+    const flat = getCrtProfile('fluorescent', 1.05);
+    const arcade = getCrtProfile('arcade', 1);
+    expect(flat.curvature).toBe(0);
+    expect(flat.scanline).toBeGreaterThan(0.2);
+    expect(flat.bloom).toBeGreaterThan(arcade.bloom);
+    expect(flat.vibrance).toBeGreaterThan(arcade.vibrance);
+  });
 });

@@ -147,11 +147,11 @@ void main() {
   float b = texture(uScene, clamp(uv - caShift, 0.0, 1.0)).b;
   vec3 baseCol = vec3(r, g, b);
 
-  // 2. Phosphor bloom / halation (9-tap circular kernel makes iridescent rims glow!)
+  // 2. Phosphor bloom / halation (wide luminous kernel for fluorescent CRT glow!)
   vec3 glow = vec3(0.0);
   if (uBloom > 0.01) {
-    vec2 r1 = texel * 1.85;
-    vec2 r2 = texel * 3.8;
+    vec2 r1 = texel * 1.95;
+    vec2 r2 = texel * 4.35;
     glow += texture(uScene, clamp(uv + vec2(r1.x, 0.0), 0.0, 1.0)).rgb * 0.16;
     glow += texture(uScene, clamp(uv - vec2(r1.x, 0.0), 0.0, 1.0)).rgb * 0.16;
     glow += texture(uScene, clamp(uv + vec2(0.0, r1.y), 0.0, 1.0)).rgb * 0.16;
@@ -161,13 +161,19 @@ void main() {
     glow += texture(uScene, clamp(uv + vec2(r2.x, -r2.y), 0.0, 1.0)).rgb * 0.09;
     glow += texture(uScene, clamp(uv + vec2(-r2.x, -r2.y), 0.0, 1.0)).rgb * 0.09;
 
-    // Emphasize bright phosphor characters over dark background
-    vec3 brightGlow = max(glow - vec3(0.035, 0.042, 0.068), vec3(0.0));
-    baseCol += brightGlow * uBloom * 1.15;
+    // Emphasize bright phosphor characters over dark background without washing saturated hues white
+    vec3 brightGlow = max(glow - vec3(0.032, 0.038, 0.06), vec3(0.0));
+    baseCol += brightGlow * uBloom * 0.96;
   }
 
-  // 3. Vibrant CRT phosphor color lift
+  // 3. Vibrant CRT phosphor color lift with hue-preserving soft highlight roll-off
   vec3 color = boostVibrance(baseCol, uVibrance);
+  float peak = max(color.r, max(color.g, color.b));
+  if (peak > 1.0) {
+    // Preserve chroma/hue on bright fluorescent highlights instead of clipping to flat white
+    float compressed = 1.0 - exp(-peak * 1.65);
+    color = color * (compressed / peak);
+  }
 
   // 4. Horizontal CRT scanlines (proportional to logical height so mobile & 4K look balanced)
   float scanFreq = clamp(uResolution.y * 0.42, 180.0, 420.0);
@@ -187,13 +193,18 @@ void main() {
   float rollBar = 0.5 + 0.5 * sin((uv.y + uTime * 0.055) * 6.2831853);
   color *= 1.0 + pow(rollBar, 8.0) * 0.045;
 
-  // Subtle curved glass highlight near upper-left (WebGL uv.y = 1.0 is top)
-  float glassGlare = exp(-dot(uv - vec2(0.28, 0.86), uv - vec2(0.28, 0.86)) * 4.5);
-  color += vec3(0.022, 0.030, 0.045) * glassGlare * (0.4 + uCurvature * 4.0);
+  // Subtle curved glass highlight only when barrel curvature is active
+  if (uCurvature > 0.001) {
+    float glassGlare = exp(-dot(uv - vec2(0.28, 0.86), uv - vec2(0.28, 0.86)) * 4.5);
+    color += vec3(0.022, 0.030, 0.045) * glassGlare * (0.4 + uCurvature * 4.0);
+  }
 
-  // 7. Rounded tube bezel softening & corner vignette
-  vec2 borderFade = smoothstep(1.0, 0.972, edge);
-  float bezelMask = borderFade.x * borderFade.y;
+  // 7. Rounded tube bezel softening (only when curved) & subtle corner vignette
+  float bezelMask = 1.0;
+  if (uCurvature > 0.001) {
+    vec2 borderFade = smoothstep(1.0, 0.972, edge);
+    bezelMask = borderFade.x * borderFade.y;
+  }
   float vig = 1.0 - uVignette * dot(uv - 0.5, uv - 0.5) * 2.15;
   color *= clamp(vig, 0.35, 1.0) * bezelMask;
 

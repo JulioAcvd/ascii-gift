@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GiftAudio } from './engine/giftAudio';
+import { GyroscopeEngine } from './engine/gyroscope';
 import { HapticsEngine } from './engine/haptics';
 import { AuroraRoseScene } from './scenes/AuroraRoseScene';
 import { BubblesScene } from './scenes/BubblesScene';
@@ -15,17 +16,20 @@ export function App() {
 
   const [audio] = useState(() => new GiftAudio(false));
   const [haptics] = useState(() => new HapticsEngine(true));
+  const [gyro] = useState(() => new GyroscopeEngine());
   const transitionTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    gyro.autoAttachIfSupported();
     return () => {
       if (transitionTimerRef.current !== null) {
         window.clearTimeout(transitionTimerRef.current);
         transitionTimerRef.current = null;
       }
       audio.dispose();
+      gyro.dispose();
     };
-  }, [audio]);
+  }, [audio, gyro]);
 
   const transitionTo = useCallback((next: SceneId) => {
     if (transitionTimerRef.current !== null) {
@@ -42,15 +46,17 @@ export function App() {
   const handleBubblesComplete = useCallback(() => {
     audio.playTransitionToAurora();
     haptics.sceneTransition();
+    gyro.recenter();
     transitionTo('aurora-rose');
-  }, [audio, haptics, transitionTo]);
+  }, [audio, gyro, haptics, transitionTo]);
 
   const handleReplay = useCallback(() => {
     audio.unlock();
+    gyro.enableFromUserGesture();
     audio.playRoseShimmer(0.7);
     haptics.softTouch();
     transitionTo('bubbles');
-  }, [audio, haptics, transitionTo]);
+  }, [audio, gyro, haptics, transitionTo]);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -70,6 +76,7 @@ export function App() {
           <BubblesScene
             audio={audio}
             haptics={haptics}
+            gyro={gyro}
             muted={muted}
             onToggleMute={handleToggleMute}
             onAllPopped={handleBubblesComplete}
@@ -80,6 +87,7 @@ export function App() {
           <AuroraRoseScene
             audio={audio}
             haptics={haptics}
+            gyro={gyro}
             muted={muted}
             onToggleMute={handleToggleMute}
             onReplay={handleReplay}

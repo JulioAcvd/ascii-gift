@@ -1,7 +1,7 @@
 .aurora-rose-scene {
   --ar-bg: #07090f;
   --ar-fg-muted: rgba(196, 214, 242, 0.52);
-  --ar-fg-soft: rgba(235, 244, 255, 0.84);
+  --ar-fg-soft: rgba(235, 244, 255, 0.86);
   --ar-fg-bright: rgba(255, 244, 248, 0.96);
 
   position: relative;
@@ -28,14 +28,14 @@
 .aurora-rose-caption {
   position: absolute;
   left: 50%;
-  bottom: calc(56px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(36px + env(safe-area-inset-bottom, 0px));
   transform: translate(-50%, 10px);
   font-size: 13px;
-  letter-spacing: 0.22em;
+  letter-spacing: 0.24em;
   text-transform: lowercase;
   color: var(--ar-fg-soft);
   text-shadow:
-    0 0 18px rgba(255, 118, 166, 0.45),
+    0 0 18px rgba(255, 118, 166, 0.52),
     0 2px 12px rgba(7, 9, 15, 0.92);
   pointer-events: none;
   z-index: 10;
@@ -48,42 +48,10 @@
   transform: translate(-50%, 0);
 }
 
-.aurora-rose-hint {
-  position: absolute;
-  left: 50%;
-  bottom: calc(28px + env(safe-area-inset-bottom, 0px));
-  transform: translate(-50%, 6px);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  color: var(--ar-fg-muted);
-  white-space: nowrap;
-  pointer-events: none;
-  z-index: 10;
-  opacity: 0;
-  text-shadow: 0 1px 10px rgba(7, 9, 15, 0.92);
-  transition: opacity 750ms ease, transform 750ms ease;
-}
-
-.aurora-rose-hint.is-visible {
-  opacity: 0.85;
-  transform: translate(-50%, 0);
-  animation: aurora-hint-breathe 2.6s ease-in-out infinite;
-}
-
-@keyframes aurora-hint-breathe {
-  0%,
-  100% {
-    opacity: 0.5;
-  }
-  50% {
-    opacity: 0.92;
-  }
-}
-
 .aurora-corner-hud {
   position: absolute;
-  top: calc(18px + env(safe-area-inset-top, 0px));
-  right: calc(18px + env(safe-area-inset-right, 0px));
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  right: calc(16px + env(safe-area-inset-right, 0px));
   z-index: 12;
   display: inline-flex;
   align-items: center;
@@ -122,45 +90,27 @@
   filter: saturate(1.78) contrast(1.2) brightness(1.16);
 }
 
+.aurora-rose-scene.ascii-crt-fallback.ascii-crt-fluorescent .aurora-rose-canvas {
+  filter: saturate(1.88) contrast(1.16) brightness(1.24) drop-shadow(0 0 6px rgba(140, 230, 255, 0.25));
+}
+
 .aurora-crt-overlay {
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 5;
-  opacity: clamp(0.25, calc(var(--crt-intensity, 1) * 0.85), 1);
+  opacity: clamp(0.25, calc(var(--crt-intensity, 1) * 0.78), 0.92);
   background:
     repeating-linear-gradient(
       to bottom,
       rgba(0, 0, 0, 0) 0px,
       rgba(0, 0, 0, 0) 2px,
-      rgba(0, 0, 0, 0.28) 3px
+      rgba(0, 0, 0, 0.24) 3px
     ),
     repeating-linear-gradient(
       to right,
-      rgba(255, 60, 60, 0.05) 0px,
-      rgba(60, 255, 110, 0.05) 1px,
-      rgba(70, 120, 255, 0.05) 2px
-    ),
-    radial-gradient(
-      ellipse at center,
-      rgba(255, 255, 255, 0) 58%,
-      rgba(0, 0, 0, 0.52) 100%
+      rgba(255, 60, 60, 0.045) 0px,
+      rgba(60, 255, 110, 0.045) 1px,
+      rgba(70, 120, 255, 0.045) 2px
     );
-}
-
-@media (max-width: 640px) {
-  .aurora-rose-caption {
-    bottom: calc(62px + env(safe-area-inset-bottom, 0px));
-    font-size: 12px;
-  }
-
-  .aurora-rose-hint {
-    bottom: calc(32px + env(safe-area-inset-bottom, 0px));
-    font-size: 10.5px;
-  }
-
-  .aurora-corner-hud {
-    top: calc(16px + env(safe-area-inset-top, 0px));
-    right: calc(16px + env(safe-area-inset-right, 0px));
-  }
 }
