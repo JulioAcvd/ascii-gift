@@ -9,13 +9,13 @@ export interface RoseRotationLimits {
 
 /**
  * Constrained rotation bounds (radians):
- * generous enough to admire the 3D petals, spiral heart, stem & leaves,
+ * generous enough to admire the 3D cupped petals, spiral heart, long stem & leaf branches,
  * while keeping the rose gracefully framed on portrait phone screens.
  */
 export const DEFAULT_ROSE_LIMITS: RoseRotationLimits = {
   maxYaw: (58 * Math.PI) / 180,
-  maxPitchUp: (28 * Math.PI) / 180,
-  maxPitchDown: (22 * Math.PI) / 180,
+  maxPitchUp: (30 * Math.PI) / 180,
+  maxPitchDown: (20 * Math.PI) / 180,
 };
 
 export interface AuroraRoseFrameParams {
@@ -131,11 +131,11 @@ export function applySoftRotationLimit(
 }
 
 /**
- * Generates a complete, watertight sculptural 3D Rose mesh:
- * - 26 Fibonacci-spiral layered petals with cupped interiors & outward-curled lips
- * - 5 pointed green sepals underneath the blossom
- * - S-curved botanical stem with subtle thorns
- * - 2 arched 3D rose leaves with central midrib crease
+ * Generates a classic long-stemmed red Hybrid Tea Rose 3D mesh:
+ * - Sculpted tulip-goblet crimson blossom (inner tight spiral bud + tall cupped petals + pointed reflexed outer lips)
+ * - Rounded green calyx receptacle + 5 slender pointed green sepals curving UPWARD along the red cup
+ * - Long, proud, vividly green 3D stem with subtle natural curve & thorns
+ * - Slender branching petioles holding realistic asymmetrical compound rose leaf clusters
  */
 export function createRoseMesh(): RoseMesh {
   const posList: number[] = [];
@@ -189,55 +189,220 @@ export function createRoseMesh(): RoseMesh {
     }
   };
 
-  const BLOSSOM_Y = 0.44;
+  /** Helper to build a smooth cylindrical 3D tube along any curve (stem & leaf petioles). */
+  const addTube = (
+    segs: number,
+    sides: number,
+    mat: MaterialKind,
+    layerVal: number,
+    evalCenter: (t: number) => [number, number, number],
+    evalRadius: (t: number) => number
+  ) => {
+    const base = posList.length / 3;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const [cx, cy, cz] = evalCenter(t);
+      const tPrev = Math.max(0, t - 0.02);
+      const tNext = Math.min(1, t + 0.02);
+      const [px, py, pz] = evalCenter(tPrev);
+      const [nx, ny, nz] = evalCenter(tNext);
+
+      // Tangent vector
+      let tx = nx - px;
+      let ty = ny - py;
+      let tz = nz - pz;
+      const tLen = Math.hypot(tx, ty, tz) || 1;
+      tx /= tLen;
+      ty /= tLen;
+      tz /= tLen;
+
+      // Pick stable reference axis not parallel to tangent
+      const refX = Math.abs(ty) < 0.9 ? 0 : 1;
+      const refY = Math.abs(ty) < 0.9 ? 1 : 0;
+      const refZ = 0;
+
+      // Normal = cross(T, ref)
+      let ux = ty * refZ - tz * refY;
+      let uy = tz * refX - tx * refZ;
+      let uz = tx * refY - ty * refX;
+      const uLen = Math.hypot(ux, uy, uz) || 1;
+      ux /= uLen;
+      uy /= uLen;
+      uz /= uLen;
+
+      // Binormal = cross(T, U)
+      const vx = ty * uz - tz * uy;
+      const vy = tz * ux - tx * uz;
+      const vz = tx * uy - ty * ux;
+
+      const r = evalRadius(t);
+      for (let j = 0; j < sides; j++) {
+        const a = (j / sides) * Math.PI * 2;
+        const ca = Math.cos(a) * r;
+        const sa = Math.sin(a) * r;
+        addVertex(
+          cx + ux * ca + vx * sa,
+          cy + uy * ca + vy * sa,
+          cz + uz * ca + vz * sa,
+          1 - t,
+          layerVal,
+          mat
+        );
+      }
+    }
+
+    for (let i = 0; i < segs; i++) {
+      for (let j = 0; j < sides; j++) {
+        const nextJ = (j + 1) % sides;
+        const a = base + i * sides + j;
+        const b = base + i * sides + nextJ;
+        const c = base + (i + 1) * sides + j;
+        const d = base + (i + 1) * sides + nextJ;
+        idxList.push(a, c, b);
+        idxList.push(b, c, d);
+      }
+    }
+  };
+
+  /** Helper to build a pointed botanical 3D rose leaflet oriented cleanly in space. */
+  const addLeaflet = (
+    origin: [number, number, number],
+    dir: [number, number, number],
+    length: number,
+    width: number,
+    archLift: number,
+    droop: number,
+    rollRad: number
+  ) => {
+    const [ox, oy, oz] = origin;
+    const dLen = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+    const fx = dir[0] / dLen;
+    const fy = dir[1] / dLen;
+    const fz = dir[2] / dLen;
+
+    // Horizontal right axis perpendicular to forward dir
+    let rx = -fz;
+    let ry = 0;
+    let rz = fx;
+    const rLen = Math.hypot(rx, ry, rz);
+    if (rLen < 1e-4) {
+      rx = 1;
+      ry = 0;
+      rz = 0;
+    } else {
+      rx /= rLen;
+      rz /= rLen;
+    }
+
+    // Local up axis = cross(right, forward)
+    let ux = ry * fz - rz * fy;
+    let uy = rz * fx - rx * fz;
+    let uz = rx * fy - ry * fx;
+    if (uy < 0) {
+      ux = -ux;
+      uy = -uy;
+      uz = -uz;
+    }
+
+    // Apply gentle roll around forward axis for natural 3D leaf tilt
+    const cr = Math.cos(rollRad);
+    const sr = Math.sin(rollRad);
+    const rrx = rx * cr + ux * sr;
+    const rry = ry * cr + uy * sr;
+    const rrz = rz * cr + uz * sr;
+    const uux = -rx * sr + ux * cr;
+    const uuy = -ry * sr + uy * cr;
+    const uuz = -rz * sr + uz * cr;
+
+    addGridMesh(6, 4, MaterialKind.Leaf, 0.72, (u, v) => {
+      // Broad oval base tapering to a crisp pointed rose-leaf tip
+      const halfW = Math.max(0.005, width * Math.sin(Math.pow(u, 0.66) * Math.PI));
+      const along = u * length;
+      const across = v * halfW;
+      // Arched blade with subtle central V-fold along the midrib
+      const lift = Math.sin(u * Math.PI * 0.76) * archLift - u * u * droop;
+      const vCrease = Math.abs(v) * 0.052 * Math.sin(u * Math.PI);
+      const upOff = lift + vCrease;
+
+      return [
+        ox + fx * along + rrx * across + uux * upOff,
+        oy + fy * along + rry * across + uuy * upOff,
+        oz + fz * along + rrz * across + uuz * upOff,
+      ];
+    });
+  };
+
+  // =========================================================================
+  // Rose coordinate layout:
+  // Classic tall Hybrid Tea Rose blossom: cup base at y = +0.52, domed crown up to y = +1.64
+  // Long proud green stem from y = +0.48 down to y = -1.78 (clearly visible above & below leaves!)
+  // =========================================================================
+  const CUP_BASE_Y = 0.52;
 
   // -------------------------------------------------------------------------
-  // 1. 26 Layered Fibonacci-Spiral Rose Petals
+  // 1. Classic Tall Goblet-Cup Red Rose Blossom (24 sculpted petals in 4 tiers)
   // -------------------------------------------------------------------------
-  const PETAL_COUNT = 26;
+  const PETAL_COUNT = 24;
   for (let k = 0; k < PETAL_COUNT; k++) {
-    const p = k / (PETAL_COUNT - 1); // 0 = tight inner bud, 1 = full outer bloom
-    const theta = k * GOLDEN_ANGLE;
+    const p = k / (PETAL_COUNT - 1); // 0 = innermost swirl, 1 = outermost guard petal
+    const theta = k * GOLDEN_ANGLE + 0.55;
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
 
-    const baseR = 0.032 + 0.165 * Math.pow(p, 1.15);
-    const petalLen = 0.36 + 0.46 * Math.pow(p, 0.82);
-    const maxWidth = 0.18 + 0.36 * Math.pow(p, 0.85);
-    const openTilt = 0.12 + 1.06 * Math.pow(p, 1.16);
-    const curlStrength = 0.06 + 0.34 * Math.pow(p, 1.25);
-    const wrapArc = 0.92 - 0.38 * p;
-    const yBaseOffset = -0.05 * p;
+    // Slight organic height asymmetry: back petals stand subtly taller to form a natural domed crown
+    const backCrownBoost = Math.max(0, -sinT) * 0.09 * smoothstep(0.25, 0.85, p);
 
-    addGridMesh(5, 5, MaterialKind.Petal, p, (u, v) => {
-      // Sculpted rounded-heart petal silhouette
-      const widthEnv = Math.sin(Math.pow(u, 0.68) * Math.PI * 0.9 + 0.12);
-      const upperFullness = 0.48 + 0.52 * Math.sin(u * Math.PI * 0.62);
-      const localHalfW = maxWidth * widthEnv * upperFullness;
+    const innerT = clamp(p / 0.28, 0, 1);
+    const outerFactor = smoothstep(0.26, 1.0, p);
+    const guardFactor = smoothstep(0.58, 1.0, p);
 
-      // Subtle central rose-lip notch at the upper rim
-      const tipNotch = u > 0.72 ? -0.045 * ((u - 0.72) / 0.28) * Math.cos(v * Math.PI * 0.5) : 0;
+    // Tall lush rose head (height ~0.78..1.08 units -> generous, unmistakable goblet silhouette)
+    const petalHeight =
+      (p < 0.28 ? 0.72 + innerT * 0.18 : 0.94 + outerFactor * 0.14 - guardFactor * 0.1) +
+      backCrownBoost;
+    const yStart = CUP_BASE_Y + (1 - p) * 0.14;
 
-      // Local height along petal spine + outward opening tilt
-      const s = u * petalLen + tipNotch;
-      const cupDepth = (1 - v * v) * (0.08 + 0.1 * p) * Math.sin(u * Math.PI);
+    // Rounded tulip-goblet cup radii
+    const baseR = 0.045 + 0.175 * Math.pow(p, 1.0);
+    const cupBellyR = 0.055 + 0.315 * Math.pow(p, 0.82);
 
-      // Characteristic outward-curling rose petal lip near u -> 1
-      const lipT = Math.max(0, (u - 0.5) / 0.5);
-      const lipCurl = lipT * lipT * curlStrength * (1 - 0.3 * v * v);
-      const curlDrop = lipT * lipT * lipT * curlStrength * 0.48;
+    // Generous wrap arcs so inner petals coil tightly and outer petals form lush solid cup walls
+    const wrapArc = p < 0.28 ? 1.55 - innerT * 0.25 : 1.24 - outerFactor * 0.34;
 
-      const radial = baseR + Math.sin(openTilt) * s + lipCurl - cupDepth * 0.45;
-      const yLocal = BLOSSOM_Y + yBaseOffset + Math.cos(openTilt) * s - curlDrop + 0.03 * Math.sin(u * Math.PI);
+    // Smooth curved outward roll on the upper ~36% of mid/outer petals (lush attached rose lips!)
+    const lipRadius = 0.025 + 0.135 * Math.pow(outerFactor, 1.15) + 0.065 * guardFactor;
+    const lipArchHeight = 0.04 + 0.11 * outerFactor;
 
-      // Wrap petal laterally around the bud axis so inner petals form an unmistakable swirl
-      const phi = v * wrapArc * (0.45 + 0.55 * widthEnv);
-      const lateral = v * localHalfW * 0.62;
+    addGridMesh(8, 6, MaterialKind.Petal, p, (u, v) => {
+      // Smooth bulbous goblet belly along the lower two-thirds (u in 0..0.68)
+      const cupU = Math.min(1, u / 0.72);
+      const belly = Math.sin(Math.pow(cupU, 0.7) * Math.PI * 0.74);
+      const baseCupR = baseR + cupBellyR * belly;
 
-      const rx = radial * Math.cos(phi) + cupDepth * 0.25;
-      const rz = radial * Math.sin(phi) + lateral;
+      // Smooth semicircular outward & slightly downward roll along the upper lip (u in 0.56..1.0)
+      const rimT = smoothstep(0.56, 1.0, u);
+      const centerPoint = Math.exp(-v * v * 2.0);
+      const rollAngle = rimT * (0.28 + 1.18 * outerFactor) * (0.76 + 0.3 * centerPoint);
+      const radialRoll = (1 - Math.cos(rollAngle)) * lipRadius;
+      const yRollLift =
+        Math.sin(rollAngle) * lipArchHeight -
+        Math.max(0, rimT - 0.6) * 0.14 * guardFactor * centerPoint;
 
-      // Rotate petal around blossom Y axis by golden-angle theta
+      // Vertical rise along the goblet wall + smooth domed top arch
+      const bodyY = Math.sin(Math.min(1, u * 1.15) * Math.PI * 0.5) * petalHeight;
+
+      // Broad rounded petal envelope across v
+      const widthEnv = Math.sin(Math.pow(u, 0.55) * Math.PI * 0.86 + 0.16);
+      const phi = v * wrapArc * widthEnv;
+
+      // Subtle inward cupping along the belly, flattening into the curled lip
+      const cupContour = (1 - v * v) * 0.032 * (1 - rimT);
+      const radial = baseCupR + radialRoll + cupContour;
+      const yLocal = yStart + bodyY + yRollLift;
+
+      const rx = radial * Math.cos(phi);
+      const rz = radial * Math.sin(phi);
+
       const wx = rx * cosT - rz * sinT;
       const wz = rx * sinT + rz * cosT;
       return [wx, yLocal, wz];
@@ -245,19 +410,33 @@ export function createRoseMesh(): RoseMesh {
   }
 
   // -------------------------------------------------------------------------
-  // 2. 5 Pointed Green Sepals (Calyx underneath the blossom)
+  // 2. Lush Green Calyx Cup + 5 Slender Upward-Curving Pointed Sepals
   // -------------------------------------------------------------------------
+  addTube(
+    6,
+    10,
+    MaterialKind.Sepal,
+    0.45,
+    (t) => [0, CUP_BASE_Y - 0.1 + t * 0.16, 0],
+    (t) => 0.082 + Math.sin(t * Math.PI * 0.74) * 0.17
+  );
+
+  // Place 5 sepals cleanly so slender upward-pointing green tips frame both left & right of the red cup
   const SEPAL_COUNT = 5;
   for (let sIdx = 0; sIdx < SEPAL_COUNT; sIdx++) {
-    const theta = (sIdx / SEPAL_COUNT) * Math.PI * 2 + 0.35;
+    const theta = (sIdx / SEPAL_COUNT) * Math.PI * 2 + 0.04;
     const cosT = Math.cos(theta);
     const sinT = Math.sin(theta);
 
-    addGridMesh(4, 2, MaterialKind.Sepal, 0.5, (u, v) => {
-      const halfW = 0.095 * (1 - u * 0.88) * Math.sin(Math.min(1, u * 1.45) * Math.PI * 0.5 + 0.25);
-      const radial = 0.07 + u * 0.44;
-      // Arch gently outward then droop down at the pointed tips
-      const y = BLOSSOM_Y - 0.06 + Math.sin(u * Math.PI * 0.7) * 0.06 - u * u * 0.22;
+    addGridMesh(7, 3, MaterialKind.Sepal, 0.88, (u, v) => {
+      // Broad leafy green base tapering to a slender pointed upward-curving flame tip
+      const halfW = Math.max(
+        0.005,
+        0.135 * Math.pow(1 - u, 1.05) * (0.48 + 0.52 * Math.sin(Math.min(1, u * 1.9) * Math.PI * 0.5))
+      );
+      // Sweeps clearly OUTSIDE the rounded crimson goblet belly and curves gracefully upward
+      const radial = 0.22 + Math.sin(u * Math.PI * 0.62) * 0.35 + u * u * 0.19;
+      const y = CUP_BASE_Y - 0.05 + Math.pow(u, 1.12) * 0.68 - Math.sin(u * Math.PI) * 0.04;
       const lateral = v * halfW;
 
       const wx = radial * cosT - lateral * sinT;
@@ -267,85 +446,110 @@ export function createRoseMesh(): RoseMesh {
   }
 
   // -------------------------------------------------------------------------
-  // 3. Graceful S-Curved 3D Stem
+  // 3. Long, Proud, Vividly Visible Green 3D Stem + Thorns
   // -------------------------------------------------------------------------
   const stemPoint = (t: number): [number, number, number] => {
-    const y = BLOSSOM_Y - 0.08 - t * 1.38;
-    const x = Math.sin(t * Math.PI * 1.18) * 0.085 - t * 0.03;
-    const z = Math.sin(t * Math.PI * 0.85) * 0.045;
+    // Spans y = +0.46 down to y = -1.84 (length = 2.30 units — prominent long green stem!)
+    const y = CUP_BASE_Y - 0.06 - t * 2.3;
+    const x = -Math.sin(t * Math.PI * 0.92) * 0.05 + t * 0.032;
+    const z = Math.sin(t * Math.PI * 0.85) * 0.035;
     return [x, y, z];
   };
 
-  const stemSegs = 14;
-  const stemSides = 6;
-  const stemBase = posList.length / 3;
-  for (let i = 0; i <= stemSegs; i++) {
-    const t = i / stemSegs;
-    const [cx, cy, cz] = stemPoint(t);
-    // Slightly thicker receptacle right under the flower
-    const r = i === 0 ? 0.085 : i === 1 ? 0.062 : 0.048 - t * 0.01;
-    for (let j = 0; j < stemSides; j++) {
-      const a = (j / stemSides) * Math.PI * 2;
-      addVertex(cx + Math.cos(a) * r, cy, cz + Math.sin(a) * r, 1 - t, 0.5, MaterialKind.Stem);
-    }
-  }
-  for (let i = 0; i < stemSegs; i++) {
-    for (let j = 0; j < stemSides; j++) {
-      const nextJ = (j + 1) % stemSides;
-      const a = stemBase + i * stemSides + j;
-      const b = stemBase + i * stemSides + nextJ;
-      const c = stemBase + (i + 1) * stemSides + j;
-      const d = stemBase + (i + 1) * stemSides + nextJ;
-      idxList.push(a, c, b);
-      idxList.push(b, c, d);
-    }
-  }
+  addTube(
+    20,
+    8,
+    MaterialKind.Stem,
+    0.78,
+    stemPoint,
+    // Sturdy vivid green stem radius so it reads cleanly across 2-3 bright columns on any phone
+    (t) => (t < 0.07 ? 0.1 - t * 0.34 : 0.078 - t * 0.015)
+  );
 
-  // Tiny sculpted thorns on the stem
+  // Crisp botanical thorns along the long green stem
   const thorns = [
-    { t: 0.28, angle: 0.5 },
-    { t: 0.56, angle: Math.PI + 0.35 },
-    { t: 0.78, angle: -0.4 },
+    { t: 0.16, angle: Math.PI - 0.22 },
+    { t: 0.3, angle: 0.16 },
+    { t: 0.48, angle: Math.PI + 0.28 },
+    { t: 0.74, angle: -0.22 },
   ];
   for (const th of thorns) {
     const [sx, sy, sz] = stemPoint(th.t);
     const ca = Math.cos(th.angle);
     const sa = Math.sin(th.angle);
-    const v0 = addVertex(sx + ca * 0.035, sy + 0.035, sz + sa * 0.035, 0.3, 0.3, MaterialKind.Stem);
-    const v1 = addVertex(sx + ca * 0.035, sy - 0.025, sz + sa * 0.035, 0.3, 0.3, MaterialKind.Stem);
-    const v2 = addVertex(sx + ca * 0.115, sy - 0.008, sz + sa * 0.115, 0.85, 0.8, MaterialKind.Stem);
+    const v0 = addVertex(sx + ca * 0.058, sy + 0.05, sz + sa * 0.058, 0.35, 0.5, MaterialKind.Stem);
+    const v1 = addVertex(sx + ca * 0.058, sy - 0.04, sz + sa * 0.058, 0.35, 0.5, MaterialKind.Stem);
+    const v2 = addVertex(sx + ca * 0.165, sy + 0.014, sz + sa * 0.165, 0.95, 0.9, MaterialKind.Stem);
     idxList.push(v0, v1, v2);
   }
 
   // -------------------------------------------------------------------------
-  // 4. Two Sculpted 3D Rose Leaves
+  // 4. Branching Green Petioles + Asymmetrical Compound Rose Leaf Clusters
+  //    Placed around mid-lower stem so plenty of long green stem shines above & below!
   // -------------------------------------------------------------------------
-  const leaves = [
-    { t: 0.38, dirX: -1, yaw: -0.28, length: 0.56, width: 0.21, lift: 0.14 },
-    { t: 0.62, dirX: 1, yaw: 0.24, length: 0.52, width: 0.19, lift: 0.1 },
-  ];
+  const [lStemX, lStemY, lStemZ] = stemPoint(0.64);
+  const leftBranchTip: [number, number, number] = [lStemX - 0.32, lStemY + 0.52, lStemZ + 0.05];
+  addTube(
+    8,
+    5,
+    MaterialKind.Stem,
+    0.65,
+    (t) => [
+      lStemX + (leftBranchTip[0] - lStemX) * t - Math.sin(t * Math.PI) * 0.05,
+      lStemY + (leftBranchTip[1] - lStemY) * t - Math.sin(t * Math.PI) * 0.04,
+      lStemZ + (leftBranchTip[2] - lStemZ) * t,
+    ],
+    (t) => 0.038 - t * 0.012
+  );
 
-  for (const lf of leaves) {
-    const [ox, oy, oz] = stemPoint(lf.t);
-    const cosY = Math.cos(lf.yaw);
-    const sinY = Math.sin(lf.yaw);
+  // Broad sweeping left leaflet + subtle companion leaflet
+  addLeaflet(leftBranchTip, [-0.94, 0.1, 0.18], 0.9, 0.29, 0.18, 0.14, 0.22);
+  addLeaflet(
+    [leftBranchTip[0] + 0.08, leftBranchTip[1] - 0.06, leftBranchTip[2] - 0.04],
+    [-0.48, -0.26, -0.45],
+    0.52,
+    0.2,
+    0.08,
+    0.1,
+    -0.28
+  );
 
-    addGridMesh(5, 4, MaterialKind.Leaf, 0.7, (u, v) => {
-      // Pointed botanical rose-leaf silhouette (tiny epsilon prevents degenerate zero-area tip normals)
-      const halfW = Math.max(0.004, lf.width * Math.sin(Math.pow(u, 0.72) * Math.PI));
-      const along = 0.04 + u * lf.length;
-      const archY = Math.sin(u * Math.PI * 0.78) * lf.lift - u * u * 0.12;
-      // V-crease along midrib for authentic 3D light catch
-      const creaseY = Math.abs(v) * 0.055 * Math.sin(u * Math.PI);
-      const localX = along * lf.dirX;
-      const localZ = v * halfW;
+  // Right leaf branch petiole
+  const [rStemX, rStemY, rStemZ] = stemPoint(0.58);
+  const rightBranchTip: [number, number, number] = [rStemX + 0.3, rStemY + 0.48, rStemZ + 0.04];
+  addTube(
+    8,
+    5,
+    MaterialKind.Stem,
+    0.65,
+    (t) => [
+      rStemX + (rightBranchTip[0] - rStemX) * t + Math.sin(t * Math.PI) * 0.04,
+      rStemY + (rightBranchTip[1] - rStemY) * t - Math.sin(t * Math.PI) * 0.03,
+      rStemZ + (rightBranchTip[2] - rStemZ) * t,
+    ],
+    (t) => 0.038 - t * 0.012
+  );
 
-      const wx = ox + localX * cosY - localZ * sinY;
-      const wy = oy + archY + creaseY;
-      const wz = oz + localX * sinY + localZ * cosY;
-      return [wx, wy, wz];
-    });
-  }
+  // Classic 3-leaflet right cluster (matching reference photo!)
+  addLeaflet(rightBranchTip, [0.58, 0.4, -0.22], 0.64, 0.23, 0.12, 0.12, -0.18);
+  addLeaflet(
+    [rightBranchTip[0] - 0.04, rightBranchTip[1] - 0.02, rightBranchTip[2] + 0.05],
+    [0.36, -0.68, 0.42],
+    0.64,
+    0.23,
+    0.1,
+    0.08,
+    0.26
+  );
+  addLeaflet(
+    [rightBranchTip[0] + 0.14, rightBranchTip[1] - 0.04, rightBranchTip[2] + 0.02],
+    [0.78, -0.46, 0.16],
+    0.8,
+    0.25,
+    0.14,
+    0.12,
+    -0.22
+  );
 
   // -------------------------------------------------------------------------
   // Compute smooth area-weighted vertex normals
@@ -448,10 +652,10 @@ export class AuroraRoseEngine {
     const rng = createRng(seed);
     const starGlyphs = [GLYPH.DOT, GLYPH.DOT, GLYPH.APOS, GLYPH.COMMA, GLYPH.COLON, GLYPH.STAR];
     this.stars = [];
-    for (let i = 0; i < 95; i++) {
+    for (let i = 0; i < 105; i++) {
       this.stars.push({
         nx: rng(),
-        ny: rng() * 0.92,
+        ny: rng() * 0.94,
         depth: 0.25 + rng() * 0.75,
         phase: rng() * Math.PI * 2,
         speed: 0.6 + rng() * 1.4,
@@ -462,11 +666,11 @@ export class AuroraRoseEngine {
     this.sparkles = [];
     for (let i = 0; i < 28; i++) {
       this.sparkles.push({
-        radius: 0.68 + rng() * 0.72,
-        heightBase: -0.75 + rng() * 1.65,
+        radius: 0.75 + rng() * 0.78,
+        heightBase: -1.1 + rng() * 2.55,
         heightAmp: 0.08 + rng() * 0.14,
         angleOffset: rng() * Math.PI * 2,
-        angularSpeed: (rng() < 0.5 ? 1 : -1) * (0.22 + rng() * 0.34),
+        angularSpeed: (rng() < 0.5 ? 1 : -1) * (0.2 + rng() * 0.32),
         bobSpeed: 0.7 + rng() * 1.1,
         tint: i % 3,
       });
@@ -516,8 +720,9 @@ export class AuroraRoseEngine {
   ): void {
     const { cols, rows, glyphIdx, rgba } = grid;
     const auroraAwaken = smoothstep(0, 1.8, time);
-    // As the rose reveals, curtains gently lift slightly upward to crown the rose
-    const crownLift = reveal * 0.11;
+    // As the rose materializes, the aurora gracefully rises to crown the upper sky
+    // so the long vivid green stem & leaves stand out with crisp contrast against deep starry night!
+    const crownLift = reveal * 0.19;
     const parallaxX = yaw * 0.075;
     const parallaxY = pitch * 0.04;
 
@@ -525,10 +730,12 @@ export class AuroraRoseEngine {
     const invRows = 1 / Math.max(1, rows - 1);
     const rampMax = AURORA_RAMP.length - 1;
 
-    // Precompute curtain ribbons across columns (3 overlapping boreal curtains)
     for (let r = 0; r < rows; r++) {
       const ny = r * invRows;
       const rowOff = r * cols;
+
+      // Smooth lower-sky fade once the rose is revealed so the green stem has clean contrast
+      const lowerClearance = 1 - reveal * 0.72 * smoothstep(0.46, 0.76, ny);
 
       for (let c = 0; c < cols; c++) {
         const nx = c * invCols;
@@ -537,16 +744,16 @@ export class AuroraRoseEngine {
 
         // Curtain 1: sweeping emerald-to-violet main ribbon
         const rib1 =
-          0.56 -
+          0.55 -
           crownLift +
-          0.085 * Math.sin(sx * 4.4 + time * 0.36) +
-          0.045 * Math.cos(sx * 8.1 - time * 0.28) +
-          0.025 * Math.sin(sx * 13.0 + time * 0.52);
+          0.08 * Math.sin(sx * 4.4 + time * 0.36) +
+          0.042 * Math.cos(sx * 8.1 - time * 0.28) +
+          0.022 * Math.sin(sx * 13.0 + time * 0.52);
         const dy1 = rib1 - sy;
         let band1 = 0;
         let h1 = 0;
-        if (dy1 > -0.1 && dy1 < 0.48) {
-          const env = dy1 < 0 ? Math.exp(-(dy1 * dy1) / 0.0014) : Math.exp(-dy1 / 0.185);
+        if (dy1 > -0.1 && dy1 < 0.46) {
+          const env = dy1 < 0 ? Math.exp(-(dy1 * dy1) / 0.0014) : Math.exp(-dy1 / 0.175);
           const rays =
             0.52 +
             0.48 *
@@ -554,20 +761,20 @@ export class AuroraRoseEngine {
                 sx * 24.0 + Math.sin(sx * 6.5 + time * 0.45) * 2.4 - time * 0.92 + dy1 * 3.5
               );
           band1 = env * rays;
-          h1 = clamp(dy1 / 0.34, 0, 1);
+          h1 = clamp(dy1 / 0.32, 0, 1);
         }
 
         // Curtain 2: higher cyan-violet ethereal veil
         const rib2 =
-          0.42 -
-          crownLift * 0.75 +
-          0.07 * Math.cos(sx * 5.2 - time * 0.27 + 1.4) +
-          0.038 * Math.sin(sx * 9.8 + time * 0.41);
+          0.41 -
+          crownLift * 0.85 +
+          0.068 * Math.cos(sx * 5.2 - time * 0.27 + 1.4) +
+          0.036 * Math.sin(sx * 9.8 + time * 0.41);
         const dy2 = rib2 - sy;
         let band2 = 0;
         let h2 = 0;
-        if (dy2 > -0.09 && dy2 < 0.42) {
-          const env = dy2 < 0 ? Math.exp(-(dy2 * dy2) / 0.0016) : Math.exp(-dy2 / 0.165);
+        if (dy2 > -0.09 && dy2 < 0.4) {
+          const env = dy2 < 0 ? Math.exp(-(dy2 * dy2) / 0.0016) : Math.exp(-dy2 / 0.16);
           const rays =
             0.5 +
             0.5 *
@@ -575,13 +782,13 @@ export class AuroraRoseEngine {
                 sx * 19.5 - Math.sin(sx * 5.0 - time * 0.35) * 2.0 + time * 0.78 - dy2 * 2.8
               );
           band2 = env * rays * 0.78;
-          h2 = clamp(0.18 + dy2 / 0.3, 0, 1);
+          h2 = clamp(0.2 + dy2 / 0.28, 0, 1);
         }
 
-        // Curtain 3: lower subtle mint-rose shimmer sweeping softly before rose arrives
+        // Curtain 3: lower aurora shimmer sweeping the whole sky before rose arrives, then fading gently
         const rib3 =
-          0.7 -
-          crownLift * 1.15 +
+          0.69 -
+          crownLift * 1.1 +
           0.06 * Math.sin(sx * 3.6 - time * 0.22 + 2.8) +
           0.03 * Math.cos(sx * 7.4 + time * 0.33);
         const dy3 = rib3 - sy;
@@ -590,27 +797,24 @@ export class AuroraRoseEngine {
         if (dy3 > -0.08 && dy3 < 0.34) {
           const env = dy3 < 0 ? Math.exp(-(dy3 * dy3) / 0.0015) : Math.exp(-dy3 / 0.14);
           const rays = 0.55 + 0.45 * Math.sin(sx * 16.0 + time * 0.65);
-          band3 = env * rays * (0.68 - reveal * 0.34);
+          band3 = env * rays * (0.72 - reveal * 0.55);
           h3 = clamp(dy3 / 0.28, 0, 1);
         }
 
-        // Gentle center vignette softening behind the rose so crimson petals stand out cleanly
-        const dxCenter = (nx - 0.5) * 1.5;
-        const dyCenter = (ny - 0.49) * 1.35;
-        const roseBackDim = 1 - reveal * 0.32 * Math.exp(-(dxCenter * dxCenter + dyCenter * dyCenter) * 3.2);
-
-        const totalIntensity = clamp((band1 + band2 + band3) * auroraAwaken * roseBackDim, 0, 1.35);
+        const totalIntensity = clamp(
+          (band1 + band2 + band3) * auroraAwaken * lowerClearance,
+          0,
+          1.35
+        );
         const idx = rowOff + c;
 
         if (totalIntensity > 0.085) {
           const normI = clamp((totalIntensity - 0.085) / 1.12, 0, 1);
 
-          // Blend altitude factor weighted by curtain brightness
           const weightSum = band1 + band2 + band3 + 1e-4;
           const h = (h1 * band1 + h2 * band2 + h3 * band3) / weightSum;
 
-          // Authentic Aurora Borealis color spectrum:
-          // Low edge: luminous emerald-mint -> Mid: aqua-cyan -> High tips: arctic violet-magenta
+          // Authentic Aurora Borealis palette: emerald-mint -> aqua-cyan -> violet-magenta
           let ar: number;
           let ag: number;
           let ab: number;
@@ -631,16 +835,14 @@ export class AuroraRoseEngine {
             ab = 254 - t * 52;
           }
 
-          // Subtle luminous breath & vertical shimmer
           const boost = 0.24 + normI * 0.88;
           const outR = Math.min(255, Math.round(BACKGROUND_RGB[0] + ar * boost));
           const outG = Math.min(255, Math.round(BACKGROUND_RGB[1] + ag * boost));
           const outB = Math.min(255, Math.round(BACKGROUND_RGB[2] + ab * boost));
 
           let gIdx = Math.min(rampMax, Math.floor(normI * (rampMax + 0.3)));
-          // Occasional vertical curtain ray glyph '|' on crisp mid-intensity ridges
           if (normI > 0.28 && normI < 0.65 && ((c + r) & 3) === 0) {
-            gIdx = 6; // GLYPH.PIPE
+            gIdx = 6; // GLYPH.PIPE vertical ray shimmer
           }
 
           glyphIdx[idx] = AURORA_RAMP[gIdx];
@@ -655,7 +857,7 @@ export class AuroraRoseEngine {
       }
     }
 
-    // Subtle twinkling arctic stars on darker sky cells
+    // Twinkling arctic stars across darker sky cells
     for (let i = 0; i < this.stars.length; i++) {
       const st = this.stars[i];
       const sx = ((st.nx - yaw * 0.04 * st.depth) % 1 + 1) % 1;
@@ -692,29 +894,39 @@ export class AuroraRoseEngine {
     const heightPx = rows * cellH;
     const minDimPx = Math.min(widthPx, heightPx);
 
-    // Gentle living levitation + entrance scale/turn
     const revealEase = smoothstep(0, 1, reveal);
-    const scaleAnim = 0.78 + 0.22 * revealEase;
-    const entranceYaw = (1 - revealEase) * 0.55;
-    const idleYaw = Math.sin(time * 0.55) * 0.055;
-    const idlePitch = Math.sin(time * 0.42 + 1.1) * 0.028;
-    const floatY = Math.sin(time * 1.15) * 0.032;
+    const scaleAnim = 0.8 + 0.2 * revealEase;
+    const entranceYaw = (1 - revealEase) * 0.52;
+    const idleYaw = Math.sin(time * 0.52) * 0.05;
+    const idlePitch = Math.sin(time * 0.4 + 1.1) * 0.024;
+    const floatY = Math.sin(time * 1.1) * 0.028;
 
     const totalYaw = yaw + entranceYaw + idleYaw;
-    // Slight downward resting view (~10deg) so the viewer naturally admires the rose spiral heart!
-    const totalPitch = pitch + 0.18 + idlePitch;
+    // Slight elevated resting angle (~11 deg) so both the sculpted goblet profile AND inner spiral show!
+    const totalPitch = pitch + 0.19 + idlePitch;
 
     const cosY = Math.cos(totalYaw);
     const sinY = Math.sin(totalYaw);
     const cosP = Math.cos(totalPitch);
     const sinP = Math.sin(totalPitch);
 
-    // Responsive portrait-first framing: fills vertical phone viewport heroically
+    // Frame the full long-stemmed rose heroically on both vertical phones and wide screens
     const isPortrait = heightPx > widthPx * 1.15;
-    const fovScale = minDimPx * (isPortrait ? 1.56 : 1.32) * scaleAnim;
-    const cameraDist = 4.35;
+    const cameraDist = 5.2;
+    const verticalBudget = heightPx * (isPortrait ? 0.74 : 0.76);
+    const horizontalBudget = widthPx * (isPortrait ? 0.86 : 0.68);
+    const roseWorldHeight = 3.5;
+    const roseWorldWidth = 2.4;
+    const fovScale =
+      Math.min(
+        (verticalBudget * cameraDist) / roseWorldHeight,
+        (horizontalBudget * cameraDist) / roseWorldWidth,
+        minDimPx * (isPortrait ? 1.92 : 1.52)
+      ) * scaleAnim;
+
     const centerX = widthPx * 0.5;
-    const centerY = heightPx * (isPortrait ? 0.51 : 0.53);
+    // Slight upward offset so the long stem finishes comfortably above the "para ti" caption
+    const centerY = heightPx * (isPortrait ? 0.48 : 0.49);
 
     const { positions, normals, uCoord, layer, materials, indices, vertexCount, triangleCount } =
       this.mesh;
@@ -726,15 +938,13 @@ export class AuroraRoseEngine {
       const vy = positions[o + 1] + floatY;
       const vz = positions[o + 2];
 
-      // Rotate around Y (yaw)
       const x1 = vx * cosY + vz * sinY;
       const z1 = -vx * sinY + vz * cosY;
 
-      // Rotate around X (pitch)
       const y2 = vy * cosP - z1 * sinP;
       const z2 = vy * sinP + z1 * cosP;
 
-      const invZ = 1 / Math.max(0.8, cameraDist - z2);
+      const invZ = 1 / Math.max(0.9, cameraDist - z2);
       const screenX = centerX + x1 * fovScale * invZ;
       const screenY = centerY - y2 * fovScale * invZ;
 
@@ -743,7 +953,6 @@ export class AuroraRoseEngine {
       this.projZ[v] = z2;
       this.worldY[v] = positions[o + 1];
 
-      // Rotate normal identically
       const nx = normals[o];
       const ny = normals[o + 1];
       const nz = normals[o + 2];
@@ -755,27 +964,26 @@ export class AuroraRoseEngine {
       this.rotNz[v] = ny * sinP + nz1 * cosP;
     }
 
-    // Light directions (warm moonlight key + aurora top bounce + subtle front fill)
-    const keyLx = 0.44;
-    const keyLy = 0.66;
-    const keyLz = 0.61;
-    // Half-vector for crisp Blinn-Phong velvet specular sheen (view dir = 0,0,1)
+    // Key light from upper-left-front (gives classic sculptural rose modeling like the reference photo!)
+    const keyLx = -0.34;
+    const keyLy = 0.68;
+    const keyLz = 0.65;
     const hLen = Math.hypot(keyLx, keyLy, keyLz + 1);
     const hx = keyLx / hLen;
     const hy = keyLy / hLen;
     const hz = (keyLz + 1) / hLen;
 
-    // Aurora breathing hue shifts the rim light softly between emerald and violet
+    // Subtle aurora rim reflection tint
     const auroraPhase = 0.5 + 0.5 * Math.sin(time * 0.55);
-    const rimR = 68 + auroraPhase * 110;
-    const rimG = 232 - auroraPhase * 92;
+    const rimR = 78 + auroraPhase * 95;
+    const rimG = 232 - auroraPhase * 85;
     const rimB = 195 + auroraPhase * 55;
 
-    // Materialize sweep frontier (bottom-to-top + petals blooming out of stardust)
-    const revealFrontierY = -1.32 + revealEase * 2.95;
+    // Bottom-to-top materialization frontier (grows up the long green stem into the crimson bloom!)
+    const revealFrontierY = -1.88 + revealEase * 3.85;
     const rampMax = REALISTIC_RAMP.length - 1;
 
-    // 2. Rasterize every triangle into GridBuffer with barycentric Z-buffer
+    // 2. Rasterize triangles into GridBuffer with barycentric Z-buffer
     for (let t = 0; t < triangleCount; t++) {
       const i0 = indices[t * 3];
       const i1 = indices[t * 3 + 1];
@@ -831,33 +1039,31 @@ export class AuroraRoseEngine {
           const px = c + 0.5;
 
           const w0 = ((x1 - px) * (y2 - py) - (y1 - py) * (x2 - px)) * invArea;
-          if (w0 < -0.02) continue;
+          if (w0 < -0.025) continue;
           const w1 = ((x2 - px) * (y0 - py) - (y2 - py) * (x0 - px)) * invArea;
-          if (w1 < -0.02) continue;
+          if (w1 < -0.025) continue;
           const w2 = 1 - w0 - w1;
-          if (w2 < -0.02) continue;
+          if (w2 < -0.025) continue;
 
           const z = w0 * z0 + w1 * z1 + w2 * z2;
           const cellIdx = rowOff + c;
           if (z <= this.zBuffer[cellIdx]) continue;
 
-          // Smooth vertical aurora-materialize reveal wave
           const wy = w0 * wy0 + w1 * wy1 + w2 * wy2;
           const waveDist = revealFrontierY - wy;
           if (reveal < 0.995) {
-            if (waveDist < -0.14) continue;
-            if (waveDist < 0.16) {
-              // Sparkling dither along the materialization frontier
-              const hash = Math.sin(c * 12.9898 + r * 78.233 + Math.floor(time * 18) * 0.37) * 43758.5453;
+            if (waveDist < -0.15) continue;
+            if (waveDist < 0.18) {
+              const hash =
+                Math.sin(c * 12.9898 + r * 78.233 + Math.floor(time * 18) * 0.37) * 43758.5453;
               const frac = hash - Math.floor(hash);
-              const prob = (waveDist + 0.14) / 0.3;
+              const prob = (waveDist + 0.15) / 0.33;
               if (frac > prob) continue;
             }
           }
 
           this.zBuffer[cellIdx] = z;
 
-          // Interpolated unit normal (double-sided for thin botanical petals & leaves)
           let nx = w0 * nx0 + w1 * nx1 + w2 * nx2;
           let ny = w0 * ny0 + w1 * ny1 + w2 * ny2;
           let nz = w0 * nz0 + w1 * nz1 + w2 * nz2;
@@ -876,10 +1082,10 @@ export class AuroraRoseEngine {
           const lay = clamp(w0 * l0 + w1 * l1 + w2 * l2, 0, 1);
 
           const ndotl = Math.max(0, nx * keyLx + ny * keyLy + nz * keyLz);
-          const wrapDiff = Math.max(0, (nx * keyLx + ny * keyLy + nz * keyLz + 0.38) / 1.38);
+          const wrapDiff = Math.max(0, (nx * keyLx + ny * keyLy + nz * keyLz + 0.4) / 1.4);
           const ndoth = Math.max(0, nx * hx + ny * hy + nz * hz);
-          const fresnel = Math.pow(clamp(1 - Math.abs(nz), 0, 1), 2.15);
-          const auroraBounce = Math.max(0, ny * 0.72 + 0.28) * fresnel;
+          const fresnel = Math.pow(clamp(1 - Math.abs(nz), 0, 1), 2.2);
+          const auroraBounce = Math.max(0, ny * 0.7 + 0.3) * fresnel;
 
           let outR: number;
           let outG: number;
@@ -887,47 +1093,65 @@ export class AuroraRoseEngine {
           let lum: number;
 
           if (mat === MaterialKind.Petal) {
-            // Deep velvety burgundy inside bud -> luminous crimson -> rose-pink curled lip
-            const ao = 0.28 + 0.72 * (0.32 * lay + 0.68 * Math.pow(u, 0.85));
-            const spec = Math.pow(ndoth, 18) * (0.35 + 0.65 * u);
-            const lipGlow = Math.pow(u, 2.6) * 0.26;
-            const light = (0.16 + 0.84 * wrapDiff) * ao + lipGlow;
+            // Classic red rose shading with crisp petal-by-petal ASCII separation:
+            // dark velvety ruby in inner folds, rich medium crimson on the goblet belly,
+            // and bright glowing scarlet specifically along each petal's curled top lip!
+            const creviceAo = 0.36 + 0.64 * (0.28 * lay + 0.72 * Math.pow(u, 0.85));
+            const frontFill = Math.max(0, nz * 0.75 + 0.25) * 0.24;
+            const rimEdgeBand = smoothstep(0.8, 0.99, u);
+            const spec = Math.pow(ndoth, 18) * (0.22 + 0.78 * u);
+            const light = (0.26 + 0.58 * wrapDiff + frontFill) * creviceAo + rimEdgeBand * 0.38;
 
-            // Rich botanical rose crimson palette
-            const baseR = 148 + u * 102 + lay * 18;
-            const baseG = 16 + u * 44 + Math.pow(u, 2.4) * 52;
-            const baseB = 46 + u * 54 + Math.pow(u, 2.2) * 46;
+            // Vivid classic scarlet/crimson red (true rose red matching reference photo)
+            const baseR = 186 + u * 70 + rimEdgeBand * 25;
+            const baseG = 12 + Math.pow(u, 2.4) * 32 + rimEdgeBand * 24;
+            const baseB = 14 + Math.pow(u, 2.6) * 20 + rimEdgeBand * 18;
 
-            outR = baseR * light + spec * 255 + auroraBounce * rimR * 0.34;
-            outG = baseG * light + spec * 208 + auroraBounce * rimG * 0.34;
-            outB = baseB * light + spec * 224 + auroraBounce * rimB * 0.34;
+            outR = baseR * light + spec * 245 + auroraBounce * rimR * 0.12;
+            outG = baseG * light + spec * 145 + auroraBounce * rimG * 0.11;
+            outB = baseB * light + spec * 138 + auroraBounce * rimB * 0.11;
 
-            lum = clamp(light * 0.78 + ndotl * 0.22 + spec * 0.65 + auroraBounce * 0.22, 0.08, 1);
-          } else if (mat === MaterialKind.Leaf || mat === MaterialKind.Sepal) {
-            const spec = Math.pow(ndoth, 14) * 0.28;
-            const light = 0.24 + 0.76 * wrapDiff;
-            const tipLift = u * 26;
-            outR = (22 + tipLift * 0.4) * light + spec * 175 + auroraBounce * rimR * 0.28;
-            outG = (128 + tipLift) * light + spec * 245 + auroraBounce * rimG * 0.35;
-            outB = (78 + tipLift * 0.6) * light + spec * 195 + auroraBounce * rimB * 0.3;
-            lum = clamp(light * 0.72 + spec * 0.45 + auroraBounce * 0.18, 0.1, 0.92);
+            // Keep mid-cup in rich mid-ramp glyphs (+ * % #) so curled petal rims (@) & creases (: -) pop clearly!
+            lum = clamp(
+              0.16 + light * 0.54 + ndotl * 0.14 + spec * 0.42 + rimEdgeBand * 0.28,
+              0.16,
+              0.99
+            );
+          } else if (mat === MaterialKind.Stem) {
+            // Bright vivid botanical lime-emerald stem so it is super clear and unmistakable!
+            const spec = Math.pow(ndoth, 10) * 0.35;
+            const light = 0.42 + 0.68 * wrapDiff;
+            outR = 92 * light + spec * 168;
+            outG = 212 * light + spec * 255 + auroraBounce * 28;
+            outB = 54 * light + spec * 110;
+            lum = clamp(0.32 + light * 0.56 + spec * 0.35, 0.32, 0.96);
+          } else if (mat === MaterialKind.Sepal) {
+            // Fresh vibrant green calyx & upward-curving pointed sepals
+            const spec = Math.pow(ndoth, 12) * 0.28;
+            const light = 0.38 + 0.68 * wrapDiff;
+            const tipBoost = u * 28;
+            outR = (76 + tipBoost * 0.6) * light + spec * 155;
+            outG = (196 + tipBoost) * light + spec * 245;
+            outB = (48 + tipBoost * 0.3) * light + spec * 105;
+            lum = clamp(0.28 + light * 0.58 + spec * 0.32, 0.25, 0.95);
           } else {
-            // Cylindrical stem
-            const spec = Math.pow(ndoth, 12) * 0.22;
-            const light = 0.22 + 0.78 * wrapDiff;
-            outR = 26 * light + spec * 140 + auroraBounce * rimR * 0.2;
-            outG = 114 * light + spec * 210 + auroraBounce * rimG * 0.28;
-            outB = 64 * light + spec * 155 + auroraBounce * rimB * 0.24;
-            lum = clamp(light * 0.68 + spec * 0.35, 0.1, 0.85);
+            // Rich garden rose leaves (slightly deeper emerald-forest than the bright stem for clear separation)
+            const spec = Math.pow(ndoth, 14) * 0.32;
+            const light = 0.3 + 0.74 * wrapDiff;
+            const tipLift = u * 20;
+            outR = (42 + tipLift * 0.45) * light + spec * 155 + auroraBounce * rimR * 0.14;
+            outG = (158 + tipLift) * light + spec * 238 + auroraBounce * rimG * 0.18;
+            outB = (62 + tipLift * 0.35) * light + spec * 135 + auroraBounce * rimB * 0.14;
+            lum = clamp(0.22 + light * 0.62 + spec * 0.38, 0.18, 0.92);
           }
 
-          // Luminous aurora crystallization flash along the reveal frontier
-          if (reveal < 0.995 && waveDist < 0.26) {
-            const edgeGlow = 1 - clamp((waveDist + 0.14) / 0.4, 0, 1);
+          // Luminous aurora crystallization flash along the bottom-to-top reveal frontier
+          if (reveal < 0.995 && waveDist < 0.28) {
+            const edgeGlow = 1 - clamp((waveDist + 0.15) / 0.43, 0, 1);
             const g2 = edgeGlow * edgeGlow;
-            outR += g2 * 145;
+            outR += g2 * 140;
             outG += g2 * 245;
-            outB += g2 * 225;
+            outB += g2 * 215;
             lum = Math.min(1, lum + g2 * 0.45);
           }
 
@@ -950,14 +1174,15 @@ export class AuroraRoseEngine {
         const ang = sp.angleOffset + time * sp.angularSpeed;
         const sx = Math.cos(ang) * sp.radius;
         const sz = Math.sin(ang) * sp.radius;
-        const sy = sp.heightBase + Math.sin(time * sp.bobSpeed + sp.angleOffset) * sp.heightAmp + floatY;
+        const sy =
+          sp.heightBase + Math.sin(time * sp.bobSpeed + sp.angleOffset) * sp.heightAmp + floatY;
 
         const x1 = sx * cosY + sz * sinY;
         const z1 = -sx * sinY + sz * cosY;
         const y2 = sy * cosP - z1 * sinP;
         const z2 = sy * sinP + z1 * cosP;
 
-        const invZ = 1 / Math.max(0.8, cameraDist - z2);
+        const invZ = 1 / Math.max(0.9, cameraDist - z2);
         const col = Math.floor((centerX + x1 * fovScale * invZ) / cellW);
         const row = Math.floor((centerY - y2 * fovScale * invZ) / cellH);
 
@@ -974,17 +1199,14 @@ export class AuroraRoseEngine {
 
         const o = cellIdx * 4;
         if (sp.tint === 0) {
-          // Aurora mint-aqua
           rgba[o] = Math.round(125 * b + 35);
           rgba[o + 1] = Math.round(248 * b);
           rgba[o + 2] = Math.round(215 * b);
         } else if (sp.tint === 1) {
-          // Warm rose-gold sparkle
           rgba[o] = Math.round(255 * b);
           rgba[o + 1] = Math.round(192 * b);
           rgba[o + 2] = Math.round(208 * b);
         } else {
-          // Enchanted lavender
           rgba[o] = Math.round(205 * b);
           rgba[o + 1] = Math.round(158 * b);
           rgba[o + 2] = Math.round(255 * b);
