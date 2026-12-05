@@ -13,9 +13,9 @@ export interface RoseRotationLimits {
  * while keeping the rose gracefully framed on portrait phone screens.
  */
 export const DEFAULT_ROSE_LIMITS: RoseRotationLimits = {
-  maxYaw: (60 * Math.PI) / 180,
-  maxPitchUp: (30 * Math.PI) / 180,
-  maxPitchDown: (20 * Math.PI) / 180,
+  maxYaw: (68 * Math.PI) / 180,
+  maxPitchUp: (22 * Math.PI) / 180,
+  maxPitchDown: (34 * Math.PI) / 180,
 };
 
 export interface AuroraRoseFrameParams {
@@ -970,15 +970,18 @@ export class AuroraRoseEngine {
     const minDimPx = Math.min(widthPx, heightPx);
 
     const revealEase = smoothstep(0, 1, reveal);
-    const scaleAnim = 0.82 + 0.18 * revealEase;
-    const entranceYaw = (1 - revealEase) * 0.52;
-    const idleYaw = Math.sin(time * 0.52) * 0.048;
-    const idlePitch = Math.sin(time * 0.4 + 1.1) * 0.022;
-    const floatY = Math.sin(time * 1.1) * 0.026;
+    const scaleAnim = 0.84 + 0.16 * revealEase;
+    const entranceYaw = (1 - revealEase) * 0.26;
+    const idleYaw = Math.sin(time * 0.52) * 0.042;
+    const idlePitch = Math.sin(time * 0.4 + 1.1) * 0.02;
+    const floatY = Math.sin(time * 1.1) * 0.024;
 
-    const totalYaw = yaw + entranceYaw + idleYaw;
-    // Gentle resting angle (~11 deg) so BOTH the open rose spiral AND full long crooked stem shine!
-    const totalPitch = pitch + 0.19 + idlePitch;
+    // Hero resting pose: romantic 3/4 elevated view revealing the full layered rose spiral
+    // while keeping the crooked green stem and compound leaves framed gracefully underneath!
+    const RESTING_YAW = 0.12;
+    const RESTING_PITCH = 0.54;
+    const totalYaw = RESTING_YAW + yaw + entranceYaw + idleYaw;
+    const totalPitch = RESTING_PITCH + pitch + idlePitch;
 
     const cosY = Math.cos(totalYaw);
     const sinY = Math.sin(totalYaw);
@@ -1043,8 +1046,8 @@ export class AuroraRoseEngine {
     // Carefully calibrated 3-source 3D lighting (pre-balanced for fluorescent CRT
     // so petals stay richly saturated crimson/rose without EVER blowing out white!)
     // =========================================================================
-    let keyLx = 0.65 + gyroX * 0.68;
-    let keyLy = 0.56 - gyroY * 0.48;
+    let keyLx = 0.62 + gyroX * 0.78;
+    let keyLy = 0.52 - gyroY * 0.55;
     let keyLz = 0.42;
     const keyLen = Math.hypot(keyLx, keyLy, keyLz) || 1;
     keyLx /= keyLen;

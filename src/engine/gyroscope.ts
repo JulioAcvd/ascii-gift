@@ -37,17 +37,21 @@ export class GyroscopeEngine {
       this.baselineGamma = gamma;
       this.baselineBeta = beta;
     } else {
-      // Gentle slow drift recentering so holding a tilt stays steady while posture changes adapt over time
-      this.baselineGamma += (gamma - this.baselineGamma) * 0.0018;
-      this.baselineBeta += (beta - this.baselineBeta) * 0.0018;
+      // Only adapt baseline very slowly when close to resting posture,
+      // so deliberately holding a wide phone tilt keeps full range without fighting back!
+      const nearRest = Math.abs(gamma - this.baselineGamma) < 12 && Math.abs(beta - this.baselineBeta) < 12;
+      if (nearRest) {
+        this.baselineGamma += (gamma - this.baselineGamma) * 0.0012;
+        this.baselineBeta += (beta - this.baselineBeta) * 0.0012;
+      }
     }
 
     const dGamma = gamma - this.baselineGamma;
     const dBeta = beta - this.baselineBeta;
 
-    // Normalize ~20 degrees of comfortable wrist tilt to [-1, 1]
-    this.rawX = clamp(dGamma / 20, -1, 1);
-    this.rawY = clamp(dBeta / 18, -1, 1);
+    // Wider expressive tilt range (~35 deg wrist tilt -> [-1.35, 1.35]) for freer 3D exploration
+    this.rawX = clamp(dGamma / 24, -1.35, 1.35);
+    this.rawY = clamp(dBeta / 22, -1.25, 1.25);
     this.active = true;
   };
 

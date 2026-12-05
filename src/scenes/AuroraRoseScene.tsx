@@ -210,12 +210,12 @@ export function AuroraRoseScene({
       st.yaw += (st.targetYaw - st.yaw) * smoothFollow;
       st.pitch += (st.targetPitch - st.pitch) * smoothFollow;
 
-      // Blend expressive gyroscope wrist tilt with finger-dragged rotation (still respecting soft limits!)
-      const combinedYaw = clamp(st.yaw + tilt.x * 0.42, -lim.maxYaw - 0.16, lim.maxYaw + 0.16);
+      // Blend generous gyroscope wrist freedom with finger-dragged rotation (still within graceful bounds)
+      const combinedYaw = clamp(st.yaw + tilt.x * 0.68, -lim.maxYaw - 0.18, lim.maxYaw + 0.18);
       const combinedPitch = clamp(
-        st.pitch + tilt.y * 0.22,
-        -lim.maxPitchDown - 0.12,
-        lim.maxPitchUp + 0.12
+        st.pitch + tilt.y * 0.34,
+        -lim.maxPitchDown - 0.14,
+        lim.maxPitchUp + 0.14
       );
 
       engine.rasterize(grid, {
